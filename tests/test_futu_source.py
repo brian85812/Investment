@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import futu_source as source
-import app as dashboard
+import sc_legacy_app as dashboard
 
 END = date(2026, 11, 11)
 START = date(2026, 11, 1)

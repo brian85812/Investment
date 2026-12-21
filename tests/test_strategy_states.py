@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-APP_PATH = Path(__file__).resolve().parents[1] / 'app.py'
+APP_PATH = Path(__file__).resolve().parents[1] / 'sc_legacy_app.py'
 TW = dict(name='台股', ticker='IR0001', base_leverage=1., max_leverage=3.,
           fast_ma=8, slow_ma=220, breakout_window=15, breakout_up=15, breakout_dn=25,
           cooldown=10, allocs=[0., .5, .75, .9, 1.], grace_days=0,
@@ -124,7 +124,7 @@ class StrategyStateTests(unittest.TestCase):
         self.assertIn('annual_grace_exhausted', s['priority_defense']['reasons'])
 
         root = Path(__file__).resolve().parents[1]
-        for rel_path in ('app.py', 'build_static.py'):
+        for rel_path in ('sc_legacy_app.py', 'build_static.py'):
             tree = ast.parse((root / rel_path).read_text(encoding='utf-8'))
             calls = [
                 node for node in ast.walk(tree)
@@ -255,7 +255,7 @@ class StrategyStateTests(unittest.TestCase):
         expected_dict = {'win': 20, 'thresh': 0.15, 'lev': 2.0}
         expected_tuple = (20, 0.15, 2.0)
 
-        for rel_path in ('app.py', 'build_static.py'):
+        for rel_path in ('sc_legacy_app.py', 'build_static.py'):
             tree = ast.parse((root / rel_path).read_text(encoding='utf-8'))
             calls = [
                 node for node in ast.walk(tree)

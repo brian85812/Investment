@@ -48,6 +48,8 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
 _cache_lock = threading.Lock()
+_bg_lock = threading.Lock()
+_bg_started = False
 _cache = {
     "payload": None,
     "last_updated": None,
@@ -277,6 +279,24 @@ def _background_loop():
         refresh_cache(force=True)
 
 
+def _kick_warmup_if_needed() -> None:
+    with _cache_lock:
+        if _cache["payload"] is not None or _cache["is_updating"]:
+            return
+    t_warm = threading.Thread(target=refresh_cache, kwargs={"force": True}, daemon=True)
+    t_warm.start()
+
+
+def _ensure_background_started() -> None:
+    global _bg_started
+    _kick_warmup_if_needed()
+    with _bg_lock:
+        if not _bg_started:
+            t_bg = threading.Thread(target=_background_loop, daemon=True)
+            t_bg.start()
+            _bg_started = True
+
+
 @app.route("/")
 def index():
     return render_template("index.html")
@@ -288,19 +308,11 @@ def api_dashboard():
         payload = _cache.get("payload")
         updating = bool(_cache.get("is_updating"))
         last_upd = _cache.get("last_updated")
-        last_err = _cache.get("last_error")
     if payload is None:
-        if updating:
-            return jsonify({"status": "warming", "message": "正在初始化五大引擎最新行情..."}), 202
-        payload = refresh_cache(force=True)
-        with _cache_lock:
-            updating = bool(_cache.get("is_updating"))
-            last_upd = _cache.get("last_updated")
-            last_err = _cache.get("last_error")
-    if payload is None:
-        if updating:
-            return jsonify({"status": "warming", "message": "正在初始化五大引擎最新行情..."}), 202
-        return jsonify({"error": last_err or "Initializing signals"}), 503
+        if not updating:
+            _ensure_background_started()
+            _kick_warmup_if_needed()
+        return jsonify({"status": "warming", "message": "正在初始化五大引擎最新行情..."}), 202
     out = dict(payload)
     out["_meta"] = {"is_updating": updating, "last_updated": last_upd}
     return jsonify(out)
@@ -325,9 +337,15 @@ def api_refresh():
 
 @app.route("/health")
 def health():
-    payload = _cache.get("payload")
+    with _cache_lock:
+        payload = _cache.get("payload")
+        updating = bool(_cache.get("is_updating"))
+        last_err = _cache.get("last_error")
     if payload is None:
-        return jsonify({"status": "initializing", "error": _cache.get("last_error")}), 503
+        if not updating and last_err:
+            return jsonify({"status": "error", "error": last_err}), 503
+        _ensure_background_started()
+        return jsonify({"status": "warming", "is_updating": True}), 200
     stale = bool((payload.get("global_status") or {}).get("is_stale"))
     return jsonify({"status": "degraded" if stale else "ok",
         "generated_at": payload.get("generated_at"),
@@ -368,15 +386,21 @@ def _get_local_ip() -> str:
         return "127.0.0.1"
 
 
+_IS_SERVER_RUNTIME = (
+    "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower()
+    or bool(os.environ.get("RENDER"))
+    or bool(os.environ.get("RENDER_SERVICE_ID"))
+)
+if _IS_SERVER_RUNTIME:
+    _ensure_background_started()
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5050))
     local_ip = _get_local_ip()
 
     print("🚀 正在預熱多引擎量化戰情資料...")
-    t_warm = threading.Thread(target=refresh_cache, kwargs={"force": True}, daemon=True)
-    t_warm.start()
-    t_bg = threading.Thread(target=_background_loop, daemon=True)
-    t_bg.start()
+    _ensure_background_started()
 
     print("\n" + "=" * 60)
     print(" ⚡ 多引擎戰情室 SV25_db15 + 原版 CTA 啟動成功！")

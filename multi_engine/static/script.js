@@ -76,7 +76,7 @@
     async function fetchPayload() {
         const loadingTextEl = document.querySelector("#loading-box p");
         // Try Flask API first with warmup retry on 202/503; fall back to static ./api_multi_engine.json on 404/network error
-        for (let attempt = 1; attempt <= 30; attempt += 1) {
+        for (let attempt = 1; attempt <= 60; attempt += 1) {
             try {
                 const r = await fetch("/api/dashboard", { cache: "no-store" });
                 if (r.ok && r.status === 200) {
@@ -86,9 +86,9 @@
                 if (r.status === 202 || r.status === 503) {
                     IS_FLASK = true;
                     if (loadingTextEl) {
-                        loadingTextEl.textContent = `正在抓取五大引擎最新行情，請稍候... (${attempt}/30)`;
+                        loadingTextEl.textContent = `正在抓取五大引擎最新行情，請稍候... (${attempt}/60)`;
                     }
-                    await new Promise((res) => setTimeout(res, 1500));
+                    await new Promise((res) => setTimeout(res, 2000));
                     continue;
                 }
                 if (r.status === 404) {

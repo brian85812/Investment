@@ -2,6 +2,7 @@ import sys
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 DASH_DIR = Path(__file__).resolve().parent.parent
 if str(DASH_DIR) not in sys.path:
@@ -88,6 +89,60 @@ class TestRolloverAndSummary(unittest.TestCase):
         finally:
             dash_app._cache["payload"] = orig_payload
             dash_app._cache["is_updating"] = orig_updating
+
+    def test_root_wsgi_entrypoint_and_health_warming(self):
+        client = dash_app.app.test_client()
+        orig_payload = dash_app._cache["payload"]
+        orig_updating = dash_app._cache["is_updating"]
+        orig_err = dash_app._cache["last_error"]
+        try:
+            dash_app._cache["payload"] = None
+            dash_app._cache["is_updating"] = False
+            dash_app._cache["last_error"] = None
+            with patch.object(dash_app, "_ensure_background_started") as mock_bg, \
+                 patch.object(dash_app, "_kick_warmup_if_needed") as mock_kick:
+                resp_health = client.get("/health")
+                self.assertEqual(resp_health.status_code, 200)
+                self.assertEqual(resp_health.get_json()["status"], "warming")
+                mock_bg.assert_called_once()
+
+                resp_api = client.get("/api/dashboard")
+                self.assertEqual(resp_api.status_code, 202)
+                self.assertEqual(resp_api.get_json()["status"], "warming")
+                mock_kick.assert_called_once()
+
+            dash_app._cache["last_error"] = "boom"
+            resp_err = client.get("/health")
+            self.assertEqual(resp_err.status_code, 503)
+            self.assertEqual(resp_err.get_json()["status"], "error")
+
+            if (DASH_DIR.parent / "sc_legacy_app.py").exists():
+                import importlib
+                parent_str = str(DASH_DIR.parent)
+                added = False
+                if parent_str not in sys.path:
+                    sys.path.insert(0, parent_str)
+                    added = True
+                try:
+                    # Import root web_dashboard/app.py cleanly without colliding with cached `app` (multi_engine/app.py)
+                    import importlib.util
+                    root_app_path = DASH_DIR.parent / "app.py"
+                    spec = importlib.util.spec_from_file_location("root_wsgi_app_test", str(root_app_path))
+                    root_mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(root_mod)
+                    self.assertIsNotNone(root_mod.app)
+                    self.assertTrue(hasattr(root_mod, "legacy_sc_app"))
+                    self.assertIsNot(root_mod.app, root_mod.legacy_sc_app)
+                    html = root_mod.app.test_client().get("/").get_data(as_text=True)
+                    self.assertIn("多引擎", html)
+                    self.assertNotIn("最近目標變更", html)
+                finally:
+                    if added:
+                        sys.path.remove(parent_str)
+        finally:
+            dash_app._cache["payload"] = orig_payload
+            dash_app._cache["is_updating"] = orig_updating
+            dash_app._cache["last_error"] = orig_err
 
 
 if __name__ == "__main__":

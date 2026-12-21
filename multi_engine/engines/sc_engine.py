@@ -25,7 +25,7 @@ STOCK_ROOT = DASHBOARD_DIR.parent.parent
 def _resolve_web_dashboard_dir() -> Path:
     """Support both repo-embedded `web_dashboard/multi_engine/` and local `multi_engine_system/dashboard/`."""
     parent = DASHBOARD_DIR.parent
-    if (parent / "app.py").exists() and (parent / "regime_health_check.py").exists():
+    if ((parent / "sc_legacy_app.py").exists() or (parent / "app.py").exists()) and (parent / "regime_health_check.py").exists():
         return parent
     return STOCK_ROOT / "web_dashboard"
 
@@ -44,7 +44,8 @@ def _load_sc_module():
     wd_str = str(WEB_DASHBOARD_DIR)
     if wd_str not in sys.path:
         sys.path.insert(0, wd_str)
-    app_path = WEB_DASHBOARD_DIR / "app.py"
+    legacy_path = WEB_DASHBOARD_DIR / "sc_legacy_app.py"
+    app_path = legacy_path if legacy_path.exists() else (WEB_DASHBOARD_DIR / "app.py")
     if not app_path.exists():
         return None
     spec = importlib.util.spec_from_file_location("sc_web_app", str(app_path))

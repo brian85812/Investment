@@ -9,7 +9,7 @@ import socket
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import app as dashboard
+import sc_legacy_app as dashboard
 
 
 class FixedClock(datetime):
