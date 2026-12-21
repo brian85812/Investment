@@ -1,9 +1,12 @@
-name: Monthly Regime Health Check
+name: Multi-Engine Periodic Health & Gray-Rhino Sentinel
 
 on:
   schedule:
-    # 每月 1 日台北時間 09:00 執行體制健康哨兵（平日無紅燈靜音，有紅燈即時警報；1 月、7 月強制推報表）
+    # 每月 1 日台北時間 09:00 執行長期體制哨兵＋HY OAS 灰犀牛檢查
     - cron: '0 9 1 * *'
+      timezone: 'Asia/Taipei'
+    # 每週六台北時間 07:30 (週五美股收盤後) 檢查 CTA3 + SV25 + IBIT 50MA 週五調倉
+    - cron: '30 7 * * 6'
       timezone: 'Asia/Taipei'
   workflow_dispatch:
     inputs:
@@ -43,14 +46,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: 執行體制健康檢查與推播 (1~5a)
+      - name: 執行多引擎體制哨兵與週期巡檢
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           CHECK_MODE: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.mode || 'auto' }}
-        run: python -B -X utf8 regime_health_check.py --mode "$CHECK_MODE" --json-out "$RUNNER_TEMP/regime-health.json"
+        run: python -B -X utf8 multi_engine/health_check.py --mode "$CHECK_MODE"
 
-      - name: 體檢排程失敗時發送 Telegram 故障警報 (6b)
+      - name: 體檢排程失敗時發送 Telegram 故障警報
         if: failure()
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -64,7 +67,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: regime-health-report
-          path: ${{ runner.temp }}/regime-health.json
+          name: multi-engine-health-report
+          path: multi_engine/dist/health_report.json
           if-no-files-found: warn
           retention-days: 14
