@@ -75,74 +75,92 @@
 
     async function fetchPayload() {
         const loadingTextEl = document.querySelector("#loading-box p");
+        const REMOTE_MIRROR_URL = "https://brian85812.github.io/Investment/api_multi_engine.json";
         let flaskDetected = false;
-        const maxAttempts = 25;
-        // Try Flask API first with polite backoff + 429/502/504 retry; fall back to static JSON only on 404 or network error on attempt 1
+        let lastStatus = null;
+        let lastDetail = "";
+        const maxAttempts = 8;
+        // Try Flask API first with polite backoff + 429/502/504 retry; fall back to local static JSON or CORS GitHub Pages mirror
         for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
             let r;
             try {
                 r = await fetch("/api/dashboard", { cache: "no-store" });
             } catch (netErr) {
+                lastDetail = String(netErr?.message || netErr || "");
                 if (attempt === 1 && !flaskDetected) {
                     break;
                 }
-                throw netErr;
+                break;
             }
+            lastStatus = r.status;
             if (r.ok && r.status === 200) {
                 IS_FLASK = true;
                 return await r.json();
             }
             if (r.status === 404) {
-                if (flaskDetected) {
-                    throw new Error("後端 /api/dashboard 端點不存在 (HTTP 404)");
-                }
                 break;
             }
             IS_FLASK = true;
             flaskDetected = true;
-            if (r.status === 503) {
-                let errBody = null;
+            if (r.status === 503 || r.status === 202) {
+                let body = null;
                 try {
-                    errBody = await r.json();
+                    body = await r.json();
                 } catch {
-                    // ignore non-JSON 503
+                    // ignore non-JSON body
                 }
-                if (errBody && errBody.status === "error" && errBody.error) {
-                    throw new Error(`後端引擎錯誤：${errBody.error}`);
+                if (body) {
+                    lastDetail = body.error || body.snapshot_error || body.message || "";
+                }
+                if (r.status === 503 && body && body.status === "error" && body.error) {
+                    break;
                 }
                 if (loadingTextEl) {
                     loadingTextEl.textContent = `正在抓取五大引擎最新行情，請稍候... (${attempt}/${maxAttempts})`;
                 }
-                await new Promise((res) => setTimeout(res, Math.min(2500 + attempt * 500, 6000)));
-                continue;
-            }
-            if (r.status === 202) {
-                if (loadingTextEl) {
-                    loadingTextEl.textContent = `正在抓取五大引擎最新行情，請稍候... (${attempt}/${maxAttempts})`;
-                }
-                await new Promise((res) => setTimeout(res, Math.min(2500 + attempt * 500, 6000)));
+                await new Promise((res) => setTimeout(res, Math.min(2000 + attempt * 500, 4000)));
                 continue;
             }
             if (r.status === 429 || r.status === 502 || r.status === 504) {
+                lastDetail = r.status === 429 ? "伺服器流量調節中" : "伺服器冷啟動喚醒中";
                 if (loadingTextEl) {
-                    loadingTextEl.textContent =
-                        r.status === 429
-                            ? `伺服器流量調節中，稍候重試... (${attempt}/${maxAttempts})`
-                            : `伺服器冷啟動喚醒中，稍候重試... (${attempt}/${maxAttempts})`;
+                    loadingTextEl.textContent = `${lastDetail}，稍候重試... (${attempt}/${maxAttempts})`;
                 }
-                const waitMs = r.status === 429 ? 5000 : Math.min(2500 + attempt * 500, 6000);
+                const waitMs = r.status === 429 ? 3500 : Math.min(2000 + attempt * 500, 4000);
                 await new Promise((res) => setTimeout(res, waitMs));
                 continue;
             }
-            throw new Error(`API 錯誤 (HTTP ${r.status})`);
+            lastDetail = `API HTTP ${r.status}`;
+            break;
         }
-        if (flaskDetected) {
-            throw new Error("後端五大引擎預熱逾時，請 15 秒後重整頁面");
+        // Static same-origin fallback (GitHub Pages mode)
+        if (!flaskDetected) {
+            try {
+                const r2 = await fetch("./api_multi_engine.json", { cache: "no-store" });
+                if (r2.ok) {
+                    IS_FLASK = false;
+                    return await r2.json();
+                }
+            } catch {
+                // fall through to remote mirror
+            }
         }
-        IS_FLASK = false;
-        const r2 = await fetch("./api_multi_engine.json", { cache: "no-store" });
-        if (!r2.ok) throw new Error("無法取得戰情資料（請確認後端視窗是否仍在初始化或已啟動）");
-        return await r2.json();
+        // Last-resort CORS mirror fallback so Render cold-start/rate-limit never shows a dead screen
+        try {
+            if (loadingTextEl) {
+                loadingTextEl.textContent = "後端預熱中，正在切換至 GitHub Pages 即時鏡像快照...";
+            }
+            const r3 = await fetch(REMOTE_MIRROR_URL, { cache: "no-store" });
+            if (r3.ok) {
+                console.warn(`[Fallback] Render HTTP ${lastStatus} ${lastDetail}`);
+                IS_FLASK = false;
+                return await r3.json();
+            }
+        } catch (mirrorErr) {
+            lastDetail = `${lastDetail} / mirror: ${mirrorErr?.message || mirrorErr}`.trim();
+        }
+        const errTag = lastStatus ? `HTTP ${lastStatus}` : "無法連線";
+        throw new Error(`無法取得戰情資料（${errTag}${lastDetail ? `：${lastDetail}` : ""}）`);
     }
 
     function bindCalculatorInputs() {

@@ -100,7 +100,7 @@ class TestRolloverAndSummary(unittest.TestCase):
             dash_app._cache["is_updating"] = False
             dash_app._cache["last_error"] = None
             with patch.object(dash_app, "_ensure_background_started") as mock_bg, \
-                 patch.object(dash_app, "_kick_warmup_if_needed") as mock_kick:
+                 patch.object(dash_app, "_fetch_remote_snapshot", return_value=None) as mock_snap:
                 resp_health = client.get("/health")
                 self.assertEqual(resp_health.status_code, 200)
                 self.assertEqual(resp_health.get_json()["status"], "warming")
@@ -109,7 +109,7 @@ class TestRolloverAndSummary(unittest.TestCase):
                 resp_api = client.get("/api/dashboard")
                 self.assertEqual(resp_api.status_code, 202)
                 self.assertEqual(resp_api.get_json()["status"], "warming")
-                mock_kick.assert_called_once()
+                mock_snap.assert_called_once()
 
             dash_app._cache["last_error"] = "boom"
             resp_err = client.get("/health")
@@ -170,24 +170,23 @@ class TestRolloverAndSummary(unittest.TestCase):
             dash_app._cache["last_error_at"] = orig_err_at
 
     def test_fetch_remote_snapshot_populates_cache_and_source(self):
-        import json
         from unittest.mock import MagicMock
         orig_payload = dash_app._cache["payload"]
         orig_source = dash_app._cache["source"]
         orig_err = dash_app._cache["last_error"]
         orig_err_at = dash_app._cache["last_error_at"]
+        orig_snap_err = dash_app._cache["snapshot_error"]
         sample = {"strategy_version": "v2026.12-U10", "scheme_c": {"us": {}}, "cta": {"legs": []}, "semivol": {"active_scale": 1.0}}
         mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.read.return_value = json.dumps(sample).encode("utf-8")
-        mock_resp.__enter__.return_value = mock_resp
-        mock_resp.__exit__.return_value = False
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = sample
         try:
             dash_app._cache["payload"] = None
             dash_app._cache["source"] = None
             dash_app._cache["last_error"] = "old err"
             dash_app._cache["last_error_at"] = 123.0
-            with patch("urllib.request.urlopen", return_value=mock_resp), \
+            dash_app._cache["snapshot_error"] = "old snap err"
+            with patch.object(dash_app.requests, "get", return_value=mock_resp), \
                  patch.object(dash_app, "_save_last_payload") as mock_save:
                 got = dash_app._fetch_remote_snapshot(timeout=5)
                 self.assertEqual(got, sample)
@@ -195,12 +194,47 @@ class TestRolloverAndSummary(unittest.TestCase):
                 self.assertEqual(dash_app._cache["source"], "github_pages_snapshot")
                 self.assertIsNone(dash_app._cache["last_error"])
                 self.assertEqual(dash_app._cache["last_error_at"], 0.0)
+                self.assertIsNone(dash_app._cache["snapshot_error"])
                 mock_save.assert_called_once_with(sample)
         finally:
             dash_app._cache["payload"] = orig_payload
             dash_app._cache["source"] = orig_source
             dash_app._cache["last_error"] = orig_err
             dash_app._cache["last_error_at"] = orig_err_at
+            dash_app._cache["snapshot_error"] = orig_snap_err
+
+    def test_api_dashboard_sync_snapshot_returns_200_on_first_hit(self):
+        client = dash_app.app.test_client()
+        orig_payload = dash_app._cache["payload"]
+        orig_updating = dash_app._cache["is_updating"]
+        orig_err = dash_app._cache["last_error"]
+        orig_source = dash_app._cache["source"]
+        sample = {"strategy_version": "v2026.12-U10", "scheme_c": {"us": {}}, "cta": {"legs": []}, "semivol": {"active_scale": 1.0}}
+
+        def fake_fetch(timeout=6):
+            dash_app._cache["payload"] = sample
+            dash_app._cache["source"] = "github_pages_snapshot"
+            return sample
+
+        try:
+            dash_app._cache["payload"] = None
+            dash_app._cache["is_updating"] = False
+            dash_app._cache["last_error"] = None
+            dash_app._cache["source"] = None
+            with patch.object(dash_app, "_fetch_remote_snapshot", side_effect=fake_fetch) as mock_snap, \
+                 patch.object(dash_app, "_ensure_background_started") as mock_bg:
+                resp = client.get("/api/dashboard")
+                self.assertEqual(resp.status_code, 200)
+                body = resp.get_json()
+                self.assertEqual(body["strategy_version"], "v2026.12-U10")
+                self.assertEqual(body["_meta"]["source"], "github_pages_snapshot")
+                mock_snap.assert_called_once()
+                mock_bg.assert_called_once()
+        finally:
+            dash_app._cache["payload"] = orig_payload
+            dash_app._cache["is_updating"] = orig_updating
+            dash_app._cache["last_error"] = orig_err
+            dash_app._cache["source"] = orig_source
 
 
 if __name__ == "__main__":

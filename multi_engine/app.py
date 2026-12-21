@@ -9,11 +9,11 @@ import socket
 import sys
 import threading
 import time
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+import requests
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
 
@@ -50,13 +50,15 @@ app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
 _cache_lock = threading.Lock()
 _bg_lock = threading.Lock()
-_bg_started = False
+_bg_pid: Optional[int] = None
 _cache = {
     "payload": None,
     "last_updated": None,
     "is_updating": False,
     "last_error": None,
     "last_error_at": 0.0,
+    "snapshot_error": None,
+    "last_snapshot_try": 0.0,
     "source": None,
     "last_trigger": 0.0,
 }
@@ -112,19 +114,23 @@ def _seed_initial_cache() -> Optional[dict]:
     return None
 
 
-def _fetch_remote_snapshot(timeout: int = 8) -> Optional[dict]:
+def _fetch_remote_snapshot(timeout: int = 6) -> Optional[dict]:
     """Bootstrap payload quickly from the verified GitHub Pages JSON snapshot on cold boot."""
     if not REMOTE_SNAPSHOT_URL:
         return None
+    with _cache_lock:
+        _cache["last_snapshot_try"] = time.time()
     try:
-        req = urllib.request.Request(
+        resp = requests.get(
             REMOTE_SNAPSHOT_URL,
+            timeout=timeout,
             headers={"User-Agent": "MultiEngineDashboard/1.0"},
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if getattr(resp, "status", 200) != 200:
-                return None
-            data = json.loads(resp.read().decode("utf-8"))
+        if resp.status_code != 200:
+            with _cache_lock:
+                _cache["snapshot_error"] = f"HTTP {resp.status_code}"
+            return None
+        data = resp.json()
         if isinstance(data, dict) and data.get("scheme_c") and data.get("cta") and data.get("semivol"):
             with _cache_lock:
                 if _cache["payload"] is None:
@@ -132,9 +138,14 @@ def _fetch_remote_snapshot(timeout: int = 8) -> Optional[dict]:
                     _cache["source"] = "github_pages_snapshot"
                     _cache["last_error"] = None
                     _cache["last_error_at"] = 0.0
+                _cache["snapshot_error"] = None
             _save_last_payload(data)
             return data
-    except Exception:
+        with _cache_lock:
+            _cache["snapshot_error"] = "Invalid snapshot schema"
+    except Exception as exc:
+        with _cache_lock:
+            _cache["snapshot_error"] = str(exc)
         return None
     return None
 
@@ -337,13 +348,14 @@ def _kick_warmup_if_needed() -> None:
 
 
 def _ensure_background_started() -> None:
-    global _bg_started
+    global _bg_pid
     _kick_warmup_if_needed()
+    cur_pid = os.getpid()
     with _bg_lock:
-        if not _bg_started:
+        if _bg_pid != cur_pid:
             t_bg = threading.Thread(target=_background_loop, daemon=True)
             t_bg.start()
-            _bg_started = True
+            _bg_pid = cur_pid
 
 
 @app.route("/")
@@ -359,21 +371,44 @@ def api_dashboard():
         last_upd = _cache.get("last_updated")
         last_err = _cache.get("last_error")
         last_err_at = float(_cache.get("last_error_at") or 0.0)
+        snap_err = _cache.get("snapshot_error")
         source = _cache.get("source")
     if payload is None:
         if updating:
-            return jsonify({"status": "warming", "message": "正在初始化五大引擎最新行情..."}), 202
+            return jsonify({
+                "status": "warming",
+                "message": "正在初始化五大引擎最新行情...",
+                "snapshot_error": snap_err,
+            }), 202
         if last_err and (time.time() - last_err_at) < 60:
-            return jsonify({"status": "error", "error": last_err}), 503
+            return jsonify({
+                "status": "error",
+                "error": last_err,
+                "snapshot_error": snap_err,
+            }), 503
+        if REMOTE_SNAPSHOT_URL:
+            _fetch_remote_snapshot(timeout=6)
+            with _cache_lock:
+                payload = _cache.get("payload")
+                updating = bool(_cache.get("is_updating"))
+                last_upd = _cache.get("last_updated")
+                last_err = _cache.get("last_error")
+                snap_err = _cache.get("snapshot_error")
+                source = _cache.get("source")
         _ensure_background_started()
-        _kick_warmup_if_needed()
-        return jsonify({"status": "warming", "message": "正在初始化五大引擎最新行情..."}), 202
+        if payload is None:
+            return jsonify({
+                "status": "warming",
+                "message": "正在初始化五大引擎最新行情...",
+                "snapshot_error": snap_err,
+            }), 202
     out = dict(payload)
     out["_meta"] = {
         "is_updating": updating,
         "last_updated": last_upd,
         "source": source,
         "last_error": last_err,
+        "snapshot_error": snap_err,
     }
     return jsonify(out)
 
@@ -401,11 +436,12 @@ def health():
         payload = _cache.get("payload")
         updating = bool(_cache.get("is_updating"))
         last_err = _cache.get("last_error")
+        snap_err = _cache.get("snapshot_error")
     if payload is None:
         if not updating and last_err:
-            return jsonify({"status": "error", "error": last_err}), 503
+            return jsonify({"status": "error", "error": last_err, "snapshot_error": snap_err}), 503
         _ensure_background_started()
-        return jsonify({"status": "warming", "is_updating": True}), 200
+        return jsonify({"status": "warming", "is_updating": True, "snapshot_error": snap_err}), 200
     stale = bool((payload.get("global_status") or {}).get("is_stale"))
     return jsonify({"status": "degraded" if stale else "ok",
         "generated_at": payload.get("generated_at"),
@@ -413,6 +449,7 @@ def health():
         "sv_scale": (payload.get("semivol") or {}).get("active_scale"),
         "source": _cache.get("source"),
         "last_error": _cache.get("last_error"),
+        "snapshot_error": snap_err,
     }), 200
 
 
@@ -446,15 +483,6 @@ def _get_local_ip() -> str:
         return ip
     except Exception:
         return "127.0.0.1"
-
-
-_IS_SERVER_RUNTIME = (
-    "gunicorn" in os.environ.get("SERVER_SOFTWARE", "").lower()
-    or bool(os.environ.get("RENDER"))
-    or bool(os.environ.get("RENDER_SERVICE_ID"))
-)
-if _IS_SERVER_RUNTIME:
-    _ensure_background_started()
 
 
 if __name__ == "__main__":
