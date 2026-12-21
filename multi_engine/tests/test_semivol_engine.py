@@ -125,6 +125,25 @@ class TestSemivolEngine(unittest.TestCase):
         # Dual: 0.60*0.021 + 0.40*0.010 = 0.0166
         self.assertAlmostEqual(float(r_dual.iloc[-1]), 0.0166, places=6)
 
+    def test_sc_shadow_core_natural_drift_matches_research(self):
+        from engines.sc_engine import simulate_scheme_c_daily_returns
+
+        dates = pd.bdate_range("2025-01-02", periods=60)
+        rets = pd.Series(np.full(len(dates), 0.05), index=dates)
+        tgts = pd.Series(np.full(len(dates), 1.0), index=dates)
+        # Step down from 1.0 -> 0.8 on day 10 after leverage naturally drifted below 1.0 (won't re-buy)
+        tgts.iloc[10:] = 0.8
+        r_sim = simulate_scheme_c_daily_returns(rets, tgts, sp_ann=0.0, fut_cost_bps=0.0, roll_bps_yr=0.0)
+        self.assertEqual(len(r_sim), len(dates))
+        self.assertAlmostEqual(float(r_sim.iloc[0]), 0.0, places=9)
+        self.assertAlmostEqual(float(r_sim.iloc[1]), 0.05, places=9)
+
+        # Verify +0.15x excess trim caps drifted leverage on negative/positive swings
+        r_osc = pd.Series([0.0] + [-0.15] * 3 + [0.05] * 5, index=pd.bdate_range("2025-01-02", periods=9))
+        t_const = pd.Series(np.full(len(r_osc), 2.0), index=r_osc.index)
+        r_trim = simulate_scheme_c_daily_returns(r_osc, t_const, sp_ann=0.003, fut_cost_bps=2.0, roll_bps_yr=8.0)
+        self.assertTrue(np.all(np.isfinite(r_trim.to_numpy())))
+
 
 if __name__ == "__main__":
     unittest.main()

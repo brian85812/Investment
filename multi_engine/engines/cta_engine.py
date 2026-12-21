@@ -471,6 +471,19 @@ def compute_weekly_vix_boost_series(
     return df_out
 
 
+def compute_10y_unit_notional_usd(yield_pct: Optional[float] = None) -> tuple[float, float]:
+    """Compute dynamic 10Y futures DV01-equivalent IEF notional using 8.5y par-bond modified duration.
+
+    Returns (unit_notional_usd, modified_duration_years).
+    """
+    y_pct = 4.25 if (yield_pct is None or not np.isfinite(float(yield_pct))) else float(yield_pct)
+    y = float(np.clip(y_pct / 100.0, 0.005, 0.15))
+    # Semi-annual coupon par bond with 8.5y maturity (matching IEF 7-10y Treasury ETF target)
+    mod_dur = (1.0 - (1.0 + y / 2.0) ** (-17.0)) / y
+    unit_notional = 10.0 / (mod_dur * 0.0001)
+    return round(unit_notional, 2), round(mod_dur, 2)
+
+
 def compute_cta_dashboard(
     prices_map: Optional[Dict[str, pd.Series]] = None,
     us_share: float = 0.60,
@@ -480,6 +493,7 @@ def compute_cta_dashboard(
     vix_series: Optional[pd.Series] = None,
     vix_boost_thr: float = 22.0,
     vix_boost_mult: float = 1.75,
+    tnx_yield_pct: Optional[float] = None,
 ) -> dict:
     """Compute complete Weekly Macro CTA snapshot for GLD / IEF / USO (v2026.12-U8 Golden Combo)."""
     if prices_map is None:
@@ -564,6 +578,10 @@ def compute_cta_dashboard(
         ma200 = float(row["sma_slow"])
 
         inv = bool(spec.get("direction_invert", False))
+        unit_notional_val = spec.get("unit_notional_usd")
+        mod_dur_val = None
+        if spec.get("sizing_mode") == "dv01_yield":
+            unit_notional_val, mod_dur_val = compute_10y_unit_notional_usd(tnx_yield_pct)
         legs.append({
             "key": tk,
             "name": spec["name"],
@@ -573,7 +591,8 @@ def compute_cta_dashboard(
             "multiplier": spec["multiplier"],
             "max_w": leg_max_w,
             "sizing_mode": spec.get("sizing_mode", "price_mult"),
-            "unit_notional_usd": spec.get("unit_notional_usd"),
+            "unit_notional_usd": unit_notional_val,
+            "modified_duration": mod_dur_val,
             "direction_invert": inv,
             "order_direction_note": "債多=賣出(空)10Y / 債空=買進(多)10Y" if inv else "",
             "quote_ticker": spec["quote_ticker"],

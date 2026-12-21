@@ -111,6 +111,28 @@ class TestActiveScreener(unittest.TestCase):
             self.assertGreater(top10_wts[0], top10_wts[-1])
             self.assertIsNone(scr["ranked"][10].get("target_weight_pct"))
 
+    def test_split_immunity_on_10_for_1_stock_split(self):
+        from engines.active_screener import _stitch_live_prices_split_safe
+
+        idx_hist = pd.bdate_range("2026-12-01", "2026-12-04")
+        idx_live = pd.bdate_range("2026-12-02", "2026-12-08")
+        # Historical pre-split price = $1000, EV/Sales = 10.0x
+        adj_hist = pd.DataFrame({"AAA": [1000.0, 1000.0, 1000.0, 1000.0]}, index=idx_hist)
+        cls_hist = pd.DataFrame({"AAA": [1000.0, 1000.0, 1000.0, 1000.0]}, index=idx_hist)
+        val_hist = pd.DataFrame({"AAA": [10.0, 10.0, 10.0, 10.0]}, index=idx_hist)
+        # Live Yahoo download retroactively adjusts prior prices by /10; stock rises +2% after split
+        live_adj = pd.DataFrame({"AAA": [100.0, 100.0, 100.0, 102.0, 102.0]}, index=idx_live)
+        live_cls = pd.DataFrame({"AAA": [1000.0, 1000.0, 1000.0, 102.0, 102.0]}, index=idx_live)
+
+        adj_all, cls_all, val_all = _stitch_live_prices_split_safe(
+            adj_hist, cls_hist, live_adj, live_cls, ["AAA"], val_hist=val_hist
+        )
+        # Adjusted price & EV/Sales must reflect +2% gain (NOT fake -90% split crash!)
+        self.assertAlmostEqual(float(adj_all.loc["2026-12-08", "AAA"]), 1020.0, places=6)
+        self.assertAlmostEqual(float(val_all.loc["2026-12-08", "AAA"]), 10.2, places=6)
+        # Raw close must preserve actual post-split market quote for share-count sizing
+        self.assertAlmostEqual(float(cls_all.loc["2026-12-08", "AAA"]), 102.0, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

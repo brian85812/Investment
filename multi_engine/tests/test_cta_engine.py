@@ -169,6 +169,19 @@ class TestCtaEngine(unittest.TestCase):
         res_tw_mid = drop_incomplete_session_bars(ser, market="TW", now_dt=tw_mid)
         self.assertEqual(list(res_tw_mid.index.strftime("%Y-%m-%d")), ["2026-12-11", "2026-12-14"])
 
+    def test_10y_dynamic_modified_duration_scaling(self):
+        from engines.cta_engine import compute_10y_unit_notional_usd
+
+        u_low, d_low = compute_10y_unit_notional_usd(2.0)
+        u_mid, d_mid = compute_10y_unit_notional_usd(4.25)
+        u_hi, d_hi = compute_10y_unit_notional_usd(7.0)
+        # Higher yield -> shorter modified duration -> larger equivalent notional per $10 DV01 contract
+        self.assertGreater(d_low, d_mid)
+        self.assertGreater(d_mid, d_hi)
+        self.assertLess(u_low, u_mid)
+        self.assertLess(u_mid, u_hi)
+        self.assertAlmostEqual(u_mid, 10.0 / (d_mid * 0.0001), delta=25.0)
+
 
 if __name__ == "__main__":
     unittest.main()

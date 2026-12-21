@@ -364,6 +364,75 @@ def _calendar_countdown(today: date, is_quarterly: bool = False) -> Tuple[int, b
     return days_left, days_left <= 3, end_dt.strftime("%Y-%m-%d")
 
 
+def _stitch_live_prices_split_safe(
+    adj_hist: pd.DataFrame,
+    cls_hist: pd.DataFrame,
+    live_adj: pd.DataFrame,
+    live_cls: pd.DataFrame,
+    tickers: List[str],
+    val_hist: Optional[pd.DataFrame] = None,
+) -> Tuple[pd.DataFrame, pd.DataFrame, Optional[pd.DataFrame]]:
+    """Stitch live bars onto historical adjusted prices & valuations immune to splits/dividends.
+
+    For each ticker, anchors on the latest finite overlap date <= hist_end inside live_adj so
+    the growth factor `new_live_adj / anchor_live_adj` shares a single consistent split basis.
+    Raw `new_cls` is preserved in `cls_all` for real-world share-count sizing.
+    """
+    hist_end = adj_hist.index[-1]
+    new_dates = live_cls.index[live_cls.index > hist_end]
+    if len(new_dates) == 0:
+        return adj_hist, cls_hist, val_hist
+
+    new_cls_raw = live_cls.reindex(index=new_dates, columns=[t for t in tickers if t in live_cls.columns]).reindex(columns=tickers)
+    cls_all = pd.concat([cls_hist, new_cls_raw]).sort_index().ffill()
+
+    new_adj_stitched = pd.DataFrame(index=new_dates, columns=tickers, dtype=np.float64)
+    new_val_stitched = pd.DataFrame(index=new_dates, columns=tickers, dtype=np.float64) if val_hist is not None else None
+    val_ff = val_hist.ffill() if val_hist is not None else None
+    overlap_idx = live_adj.index[live_adj.index <= hist_end]
+
+    for tk in tickers:
+        if tk not in live_adj.columns:
+            continue
+        live_new_s = pd.to_numeric(live_adj.reindex(index=new_dates)[tk], errors="coerce")
+        if live_new_s.notna().sum() == 0:
+            continue
+
+        anchor_dt = None
+        if len(overlap_idx) > 0:
+            live_ov_s = pd.to_numeric(live_adj.loc[overlap_idx, tk], errors="coerce").dropna()
+            if not live_ov_s.empty:
+                hist_ov_s = pd.to_numeric(adj_hist[tk].reindex(live_ov_s.index), errors="coerce").dropna()
+                common_dt = live_ov_s.index.intersection(hist_ov_s.index)
+                if len(common_dt) > 0:
+                    cand_dt = common_dt[-1]
+                    a_live = float(live_ov_s.loc[cand_dt])
+                    a_hist = float(hist_ov_s.loc[cand_dt])
+                    if np.isfinite(a_live) and a_live > 0 and np.isfinite(a_hist) and a_hist > 0:
+                        anchor_dt = cand_dt
+                        factor = live_new_s / a_live
+                        new_adj_stitched[tk] = a_hist * factor
+                        if new_val_stitched is not None and val_ff is not None and tk in val_ff.columns:
+                            a_val = val_ff.loc[anchor_dt, tk]
+                            if np.isfinite(a_val) and float(a_val) > 0:
+                                new_val_stitched[tk] = float(a_val) * factor
+
+        if anchor_dt is None:
+            # Rare fallback (no overlap date): keep ratio only if finite & positive
+            h_last_s = pd.to_numeric(adj_hist[tk], errors="coerce").dropna()
+            if not h_last_s.empty:
+                h_last = float(h_last_s.iloc[-1])
+                new_adj_stitched[tk] = live_new_s
+                if new_val_stitched is not None and val_ff is not None and tk in val_ff.columns and h_last > 0:
+                    v_last_s = pd.to_numeric(val_ff[tk], errors="coerce").dropna()
+                    if not v_last_s.empty and float(v_last_s.iloc[-1]) > 0:
+                        new_val_stitched[tk] = float(v_last_s.iloc[-1]) * (live_new_s / h_last)
+
+    adj_all = pd.concat([adj_hist, new_adj_stitched]).sort_index().ffill()
+    val_all = pd.concat([val_hist, new_val_stitched]).sort_index().ffill() if val_hist is not None else None
+    return adj_all, cls_all, val_all
+
+
 def compute_us_screener(
     refresh_live: bool = True,
     cache_ttl_sec: int = 3600 * 6,
@@ -436,20 +505,25 @@ def compute_us_screener(
         live_df_adj = drop_incomplete_session_bars(live_df_adj, market="US").dropna(how="all")
         new_dates = live_df_cls.index[live_df_cls.index > hist_end]
         if len(new_dates) > 0:
-            new_adj = live_df_adj.reindex(index=new_dates, columns=[t for t in ndx_tickers if t in live_df_adj.columns]).reindex(columns=ndx_tickers)
-            new_cls = live_df_cls.reindex(index=new_dates, columns=[t for t in ndx_tickers if t in live_df_cls.columns]).reindex(columns=ndx_tickers)
-            adj_all = pd.concat([adj_hist, new_adj]).sort_index().ffill()
-            cls_all = pd.concat([cls_hist, new_cls]).sort_index().ffill()
+            adj_all, cls_all, val_all = _stitch_live_prices_split_safe(
+                adj_hist, cls_hist, live_df_adj, live_df_cls, ndx_tickers, val_hist=val_hist
+            )
             if "QQQ" in live_df_adj.columns:
-                new_qqq = live_df_adj.reindex(index=new_dates)["QQQ"].dropna()
+                ov_q = live_df_adj.index[live_df_adj.index <= hist_end]
+                q_live_new = pd.to_numeric(live_df_adj.reindex(index=new_dates)["QQQ"], errors="coerce").dropna()
+                if len(ov_q) > 0 and len(q_live_new) > 0:
+                    q_live_ov = pd.to_numeric(live_df_adj.loc[ov_q, "QQQ"], errors="coerce").dropna()
+                    q_hist_ov = pd.to_numeric(qqq_hist.reindex(q_live_ov.index), errors="coerce").dropna()
+                    c_q = q_live_ov.index.intersection(q_hist_ov.index)
+                    if len(c_q) > 0 and float(q_live_ov.loc[c_q[-1]]) > 0:
+                        new_qqq = float(q_hist_ov.loc[c_q[-1]]) * (q_live_new / float(q_live_ov.loc[c_q[-1]]))
+                    else:
+                        new_qqq = q_live_new
+                else:
+                    new_qqq = q_live_new
                 qqq_all = pd.concat([qqq_hist, new_qqq]).sort_index().reindex(adj_all.index).ffill()
             else:
                 qqq_all = qqq_hist.reindex(adj_all.index).ffill()
-
-            base_cls = cls_hist.iloc[-1].replace(0, np.nan)
-            base_val = val_hist.ffill().iloc[-1]
-            new_val = new_cls.div(base_cls, axis=1).mul(base_val, axis=1)
-            val_all = pd.concat([val_hist, new_val]).sort_index().ffill()
         else:
             adj_all, cls_all, qqq_all, val_all = adj_hist, cls_hist, qqq_hist, val_hist
     else:
@@ -779,8 +853,9 @@ def compute_tw_screener(
         live_adj = drop_incomplete_session_bars(live_adj, market="TW").dropna(how="all")
         new_dates = live_cls.index[live_cls.index > hist_end]
         if len(new_dates) > 0:
-            cls_all = pd.concat([tw_cls_hist, live_cls.reindex(index=new_dates, columns=codes)]).sort_index().ffill()
-            adj_all = pd.concat([tw_adj_hist, live_adj.reindex(index=new_dates, columns=codes)]).sort_index().ffill()
+            adj_all, cls_all, _ = _stitch_live_prices_split_safe(
+                tw_adj_hist, tw_cls_hist, live_adj, live_cls, codes, val_hist=None
+            )
         else:
             cls_all, adj_all = tw_cls_hist, tw_adj_hist
     else:
@@ -811,10 +886,10 @@ def compute_tw_screener(
         last_pe_dt = s_pe_raw.index[-1]
         s_pe_shifted = s_pe_raw.shift(1).reindex(tw_dates).ffill(limit=5)
         tail_mask = tw_dates > last_pe_dt
-        if tail_mask.any() and last_pe_dt in cls_all.index and np.isfinite(cls_all.loc[last_pe_dt, code]) and cls_all.loc[last_pe_dt, code] > 0:
-            base_c = float(cls_all.loc[last_pe_dt, code])
+        if tail_mask.any() and last_pe_dt in adj_all.index and np.isfinite(adj_all.loc[last_pe_dt, code]) and adj_all.loc[last_pe_dt, code] > 0:
+            base_a = float(adj_all.loc[last_pe_dt, code])
             base_pe = float(s_pe_raw.iloc[-1])
-            s_pe_shifted.loc[tail_mask] = base_pe * (cls_all.loc[tail_mask, code] / base_c)
+            s_pe_shifted.loc[tail_mask] = base_pe * (adj_all.loc[tail_mask, code] / base_a)
         pe_panel[code] = s_pe_shifted
 
         if "PBR" in df_p.columns:
@@ -823,10 +898,10 @@ def compute_tw_screener(
                 last_pb_dt = s_pb_raw.index[-1]
                 s_pb_shifted = s_pb_raw.shift(1).reindex(tw_dates).ffill(limit=5)
                 pb_tail = tw_dates > last_pb_dt
-                if pb_tail.any() and last_pb_dt in cls_all.index and np.isfinite(cls_all.loc[last_pb_dt, code]) and cls_all.loc[last_pb_dt, code] > 0:
-                    base_c_pb = float(cls_all.loc[last_pb_dt, code])
+                if pb_tail.any() and last_pb_dt in adj_all.index and np.isfinite(adj_all.loc[last_pb_dt, code]) and adj_all.loc[last_pb_dt, code] > 0:
+                    base_a_pb = float(adj_all.loc[last_pb_dt, code])
                     base_pb = float(s_pb_raw.iloc[-1])
-                    s_pb_shifted.loc[pb_tail] = base_pb * (cls_all.loc[pb_tail, code] / base_c_pb)
+                    s_pb_shifted.loc[pb_tail] = base_pb * (adj_all.loc[pb_tail, code] / base_a_pb)
                 pb_panel[code] = s_pb_shifted
 
     active_codes = [c for c in codes if c in pe_panel]

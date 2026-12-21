@@ -257,6 +257,50 @@ def _format_sc_card(raw_sig: dict, futures_symbol: str, multiplier: float, scale
     }
 
 
+def simulate_scheme_c_daily_returns(
+    ret_ser: pd.Series,
+    targets_ser: pd.Series,
+    sp_ann: float = 0.003,
+    fut_cost_bps: float = 2.0,
+    roll_bps_yr: float = 8.0,
+) -> pd.Series:
+    """Exact causal parity with research `simulate_scheme_c_window` (natural drift + +0.15x trim).
+
+    Uses rf=0.0 to match `semivol_engine` zero-double-count Shadow Core construction.
+    """
+    r_arr = ret_ser.fillna(0.0).to_numpy(dtype=np.float64)
+    t_arr = targets_ser.reindex(ret_ser.index).ffill().fillna(float(targets_ser.iloc[0])).to_numpy(dtype=np.float64)
+    n = len(r_arr)
+    out = np.zeros(n, dtype=np.float64)
+    sp_daily = sp_ann / 252.0
+    roll_daily = (roll_bps_yr / 10000.0) / 252.0
+    cost_rate = fut_cost_bps / 10000.0
+
+    sim_l = float(t_arr[0]) if n > 0 else 0.0
+    for t in range(1, n):
+        tgt = float(t_arr[t - 1])
+        prev_tgt = float(t_arr[t - 2]) if t >= 2 else tgt
+        trade_cost = 0.0
+        if t >= 2 and round(tgt, 2) != round(prev_tgt, 2):
+            is_step_down = round(tgt, 2) < round(prev_tgt, 2)
+            if not (is_step_down and sim_l <= tgt):
+                trade_cost = abs(tgt - sim_l) * cost_rate
+                sim_l = tgt
+        elif t >= 2 and sim_l > tgt + 0.15:
+            trade_cost = (sim_l - tgt) * cost_rate
+            sim_l = tgt
+
+        rq = r_arr[t]
+        b_cost = sim_l * (sp_daily + roll_daily)
+        net_day = sim_l * rq - b_cost
+        out[t] = (1.0 - trade_cost) * (1.0 + net_day) - 1.0
+        if (1.0 + net_day) > 1e-9:
+            sim_l = sim_l * (1.0 + rq) / (1.0 + net_day)
+        else:
+            sim_l = 0.0
+    return pd.Series(out, index=ret_ser.index, dtype=float)
+
+
 def fetch_live_quotes_for_sizing() -> dict:
     """Fetch reference futures/FX quotes for contract count sizing (graceful fallbacks)."""
     defaults = {
@@ -355,8 +399,8 @@ def compute_sc_dashboard() -> Tuple[dict, pd.Series, pd.Series]:
     r_qqq = qqq_adj.pct_change().fillna(0.0)
     r_tw = tw_px.pct_change().fillna(0.0)
 
-    r_us_sc = (us_targets.shift(1).fillna(0.8) * r_qqq).iloc[-300:]
-    r_tw_sc = (tw_targets.shift(1).fillna(1.0) * r_tw).iloc[-300:]
+    r_us_sc = simulate_scheme_c_daily_returns(r_qqq, us_targets, sp_ann=0.003).iloc[-300:]
+    r_tw_sc = simulate_scheme_c_daily_returns(r_tw, tw_targets, sp_ann=0.005).iloc[-300:]
     r_us_sc.attrs["bench_ret"] = r_qqq.iloc[-300:]
     r_tw_sc.attrs["bench_ret"] = r_tw.iloc[-300:]
 

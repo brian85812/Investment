@@ -433,6 +433,8 @@
             twIntraDeltaTwd,
             usInBand,
             twInBand,
+            usStockCutUsd,
+            twStockCutTwd,
             actionableFutures,
         });
     }
@@ -2202,6 +2204,22 @@
             if (PAYLOAD.screener?.us?.val_stale_warning) {
                 addDegraded(`美股 SEC EV/Sales 底稿已逾 110 天 (${PAYLOAD.screener.us.val_base_date || ""})，請執行季更新`);
             }
+        }
+
+        // 0b. Mandatory SV25 deep stock-cut alerts (when futures are already 0!)
+        if (diag.usStockCutUsd > 100 && diag.usStock > 0) {
+            const cutPct = (diag.usStockCutUsd / diag.usStock) * 100;
+            items.push({
+                cls: "danger",
+                html: `🚨 <b>[SV25 深度急煞：美股期貨已歸零，須減碼現股！]</b> 依 U10 風控須等比例減碼美股現股約 <b>US$ ${fmtNum(diag.usStockCutUsd, 0)}</b>（每檔約減 <b>${cutPct.toFixed(1)}%</b>），避免實際回撤超出回測控制！`,
+            });
+        }
+        if (diag.twStockCutTwd > 5000 && diag.twStock > 0) {
+            const cutPct = (diag.twStockCutTwd / diag.twStock) * 100;
+            items.push({
+                cls: "danger",
+                html: `🚨 <b>[SV25 深度急煞：台股期貨已歸零，須減碼現股！]</b> 依 U10 風控須等比例減碼台股現股約 <b>NT$ ${fmtNum(diag.twStockCutTwd, 0)}</b>（每檔約減 <b>${cutPct.toFixed(1)}%</b>），避免實際回撤超出回測控制！`,
+            });
         }
 
         // 1 & 2. Single-stock fat-finger anomaly (>=20% danger, 15%-18% trim warn) & 6. Stock sum mismatch

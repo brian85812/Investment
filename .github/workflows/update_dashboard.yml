@@ -39,6 +39,7 @@ jobs:
         run: |
           gh workflow enable "Update Multi-Engine Dashboard (v2026.12-U10)" --repo "${{ github.repository }}" || true
           gh workflow enable "Multi-Engine Periodic Health & Gray-Rhino Sentinel" --repo "${{ github.repository }}" || true
+          gh workflow enable "Quarterly Seed & Fundamentals Refresh" --repo "${{ github.repository }}" || true
           echo "Keepalive executed at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   build:

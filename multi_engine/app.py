@@ -108,7 +108,7 @@ _seed_initial_cache()
 def compute_full_dashboard(refresh_live: bool = True) -> dict:
     """Run all 5 engines and assemble unified dashboard JSON payload."""
     sc_data, r_us_sc, r_tw_sc = compute_sc_dashboard()
-    cta_data = compute_cta_dashboard()
+    cta_data = compute_cta_dashboard(tnx_yield_pct=(sc_data.get("quotes") or {}).get("TNX"))
     us_screen, r_us_act = compute_us_screener(refresh_live=refresh_live)
     tw_screen, r_tw_act = compute_tw_screener(refresh_live=refresh_live)
     ibit_data = compute_ibit_satellite_dashboard()
