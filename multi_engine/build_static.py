@@ -25,9 +25,42 @@ DIST_DIR = DASHBOARD_DIR / "dist"
 if str(DASHBOARD_DIR) not in sys.path:
     sys.path.insert(0, str(DASHBOARD_DIR))
 
-from health_check import load_local_env
+def _is_placeholder_secret(val: str) -> bool:
+    v = (val or "").strip()
+    if not v or not v.isascii():
+        return True
+    low = v.lower()
+    return any(tok in low for tok in ("placeholder", "your_", "example", "你的_"))
 
-load_local_env()
+
+def _load_local_env() -> int:
+    """Zero-dependency .env loader so --notify-only runs on bare Python stdlib."""
+    p = DASHBOARD_DIR / ".env"
+    if not p.exists():
+        fb = DASHBOARD_DIR / ".env.txt"
+        if fb.exists():
+            p = fb
+    if not p.exists():
+        return 0
+    loaded = 0
+    for raw_line in p.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+            val = val[1:-1]
+        if key and not _is_placeholder_secret(val):
+            os.environ.setdefault(key, val)
+            loaded += 1
+    return loaded
+
+
+_load_local_env()
 
 
 def write_json_atomic(path: Path, data: dict) -> None:
