@@ -75,33 +75,69 @@
 
     async function fetchPayload() {
         const loadingTextEl = document.querySelector("#loading-box p");
-        // Try Flask API first with warmup retry on 202/503; fall back to static ./api_multi_engine.json on 404/network error
-        for (let attempt = 1; attempt <= 60; attempt += 1) {
+        let flaskDetected = false;
+        const maxAttempts = 25;
+        // Try Flask API first with polite backoff + 429/502/504 retry; fall back to static JSON only on 404 or network error on attempt 1
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+            let r;
             try {
-                const r = await fetch("/api/dashboard", { cache: "no-store" });
-                if (r.ok && r.status === 200) {
-                    IS_FLASK = true;
-                    return await r.json();
-                }
-                if (r.status === 202 || r.status === 503) {
-                    IS_FLASK = true;
-                    if (loadingTextEl) {
-                        loadingTextEl.textContent = `正在抓取五大引擎最新行情，請稍候... (${attempt}/60)`;
-                    }
-                    await new Promise((res) => setTimeout(res, 2000));
-                    continue;
-                }
-                if (r.status === 404) {
+                r = await fetch("/api/dashboard", { cache: "no-store" });
+            } catch (netErr) {
+                if (attempt === 1 && !flaskDetected) {
                     break;
                 }
-                throw new Error(`API 錯誤 (HTTP ${r.status})`);
-            } catch (err) {
-                if (attempt === 1) {
-                    // Check static fallback immediately if Flask endpoint is unreachable
-                    break;
-                }
-                throw err;
+                throw netErr;
             }
+            if (r.ok && r.status === 200) {
+                IS_FLASK = true;
+                return await r.json();
+            }
+            if (r.status === 404) {
+                if (flaskDetected) {
+                    throw new Error("後端 /api/dashboard 端點不存在 (HTTP 404)");
+                }
+                break;
+            }
+            IS_FLASK = true;
+            flaskDetected = true;
+            if (r.status === 503) {
+                let errBody = null;
+                try {
+                    errBody = await r.json();
+                } catch {
+                    // ignore non-JSON 503
+                }
+                if (errBody && errBody.status === "error" && errBody.error) {
+                    throw new Error(`後端引擎錯誤：${errBody.error}`);
+                }
+                if (loadingTextEl) {
+                    loadingTextEl.textContent = `正在抓取五大引擎最新行情，請稍候... (${attempt}/${maxAttempts})`;
+                }
+                await new Promise((res) => setTimeout(res, Math.min(2500 + attempt * 500, 6000)));
+                continue;
+            }
+            if (r.status === 202) {
+                if (loadingTextEl) {
+                    loadingTextEl.textContent = `正在抓取五大引擎最新行情，請稍候... (${attempt}/${maxAttempts})`;
+                }
+                await new Promise((res) => setTimeout(res, Math.min(2500 + attempt * 500, 6000)));
+                continue;
+            }
+            if (r.status === 429 || r.status === 502 || r.status === 504) {
+                if (loadingTextEl) {
+                    loadingTextEl.textContent =
+                        r.status === 429
+                            ? `伺服器流量調節中，稍候重試... (${attempt}/${maxAttempts})`
+                            : `伺服器冷啟動喚醒中，稍候重試... (${attempt}/${maxAttempts})`;
+                }
+                const waitMs = r.status === 429 ? 5000 : Math.min(2500 + attempt * 500, 6000);
+                await new Promise((res) => setTimeout(res, waitMs));
+                continue;
+            }
+            throw new Error(`API 錯誤 (HTTP ${r.status})`);
+        }
+        if (flaskDetected) {
+            throw new Error("後端五大引擎預熱逾時，請 15 秒後重整頁面");
         }
         IS_FLASK = false;
         const r2 = await fetch("./api_multi_engine.json", { cache: "no-store" });

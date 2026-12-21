@@ -9,6 +9,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -55,10 +56,16 @@ _cache = {
     "last_updated": None,
     "is_updating": False,
     "last_error": None,
+    "last_error_at": 0.0,
+    "source": None,
     "last_trigger": 0.0,
 }
 CACHE_TTL_SECONDS = 1800  # 30 minutes
 REFRESH_COOLDOWN_SECONDS = 25
+REMOTE_SNAPSHOT_URL = os.environ.get(
+    "REMOTE_SNAPSHOT_URL",
+    "https://brian85812.github.io/Investment/api_multi_engine.json",
+).strip()
 LAST_PAYLOAD_PATH = DASHBOARD_DIR / "cache" / "last_payload.json"
 DIST_PAYLOAD_PATH = DASHBOARD_DIR / "dist" / "api_multi_engine.json"
 LAST_HEALTH_PATH = DASHBOARD_DIR / "cache" / "last_health_report.json"
@@ -98,9 +105,37 @@ def _seed_initial_cache() -> Optional[dict]:
                 with _cache_lock:
                     if _cache["payload"] is None:
                         _cache["payload"] = data
+                        _cache["source"] = "local_cache"
                 return data
         except Exception:
             continue
+    return None
+
+
+def _fetch_remote_snapshot(timeout: int = 8) -> Optional[dict]:
+    """Bootstrap payload quickly from the verified GitHub Pages JSON snapshot on cold boot."""
+    if not REMOTE_SNAPSHOT_URL:
+        return None
+    try:
+        req = urllib.request.Request(
+            REMOTE_SNAPSHOT_URL,
+            headers={"User-Agent": "MultiEngineDashboard/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(data, dict) and data.get("scheme_c") and data.get("cta") and data.get("semivol"):
+            with _cache_lock:
+                if _cache["payload"] is None:
+                    _cache["payload"] = data
+                    _cache["source"] = "github_pages_snapshot"
+                    _cache["last_error"] = None
+                    _cache["last_error_at"] = 0.0
+            _save_last_payload(data)
+            return data
+    except Exception:
+        return None
     return None
 
 
@@ -261,12 +296,18 @@ def refresh_cache(force: bool = False) -> Optional[dict]:
             _cache["payload"] = payload
             _cache["last_updated"] = time.time()
             _cache["last_error"] = None
+            _cache["last_error_at"] = 0.0
+            _cache["source"] = "live"
         _save_last_payload(payload)
         return payload
     except Exception as exc:
         with _cache_lock:
             _cache["last_error"] = str(exc)
+            _cache["last_error_at"] = time.time()
+            need_remote = _cache.get("payload") is None
         print(f"⚠️ 背景計算異常: {exc}")
+        if need_remote:
+            _fetch_remote_snapshot(timeout=8)
         return _cache.get("payload")
     finally:
         with _cache_lock:
@@ -279,11 +320,19 @@ def _background_loop():
         refresh_cache(force=True)
 
 
+def _bootstrap_and_refresh() -> None:
+    with _cache_lock:
+        need_snap = _cache["payload"] is None
+    if need_snap:
+        _fetch_remote_snapshot(timeout=8)
+    refresh_cache(force=True)
+
+
 def _kick_warmup_if_needed() -> None:
     with _cache_lock:
         if _cache["payload"] is not None or _cache["is_updating"]:
             return
-    t_warm = threading.Thread(target=refresh_cache, kwargs={"force": True}, daemon=True)
+    t_warm = threading.Thread(target=_bootstrap_and_refresh, daemon=True)
     t_warm.start()
 
 
@@ -308,13 +357,24 @@ def api_dashboard():
         payload = _cache.get("payload")
         updating = bool(_cache.get("is_updating"))
         last_upd = _cache.get("last_updated")
+        last_err = _cache.get("last_error")
+        last_err_at = float(_cache.get("last_error_at") or 0.0)
+        source = _cache.get("source")
     if payload is None:
-        if not updating:
-            _ensure_background_started()
-            _kick_warmup_if_needed()
+        if updating:
+            return jsonify({"status": "warming", "message": "正在初始化五大引擎最新行情..."}), 202
+        if last_err and (time.time() - last_err_at) < 60:
+            return jsonify({"status": "error", "error": last_err}), 503
+        _ensure_background_started()
+        _kick_warmup_if_needed()
         return jsonify({"status": "warming", "message": "正在初始化五大引擎最新行情..."}), 202
     out = dict(payload)
-    out["_meta"] = {"is_updating": updating, "last_updated": last_upd}
+    out["_meta"] = {
+        "is_updating": updating,
+        "last_updated": last_upd,
+        "source": source,
+        "last_error": last_err,
+    }
     return jsonify(out)
 
 
@@ -351,6 +411,8 @@ def health():
         "generated_at": payload.get("generated_at"),
         "asof": payload.get("asof"),
         "sv_scale": (payload.get("semivol") or {}).get("active_scale"),
+        "source": _cache.get("source"),
+        "last_error": _cache.get("last_error"),
     }), 200
 
 
