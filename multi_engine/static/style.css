@@ -742,3 +742,164 @@ body {
         grid-template-columns: 1fr;
     }
 }
+
+/* 跨裝置雲端同步 (GitHub Secret Gist) */
+.cloud-sync-btn {
+    white-space: nowrap;
+}
+.cloud-sync-btn.synced {
+    background: var(--bull-bg);
+    border-color: rgba(16, 185, 129, 0.45);
+    color: var(--bull);
+}
+.cloud-sync-btn.syncing {
+    background: var(--accent-bg);
+    border-color: rgba(59, 130, 246, 0.45);
+    color: var(--accent);
+}
+.cloud-sync-btn.error {
+    background: var(--bear-bg);
+    border-color: rgba(239, 68, 68, 0.5);
+    color: var(--bear);
+}
+.sync-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(3, 6, 14, 0.78);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+.sync-modal-card {
+    width: 100%;
+    max-width: 520px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 18px 20px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.sync-modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.sync-modal-head h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-main);
+}
+.sync-modal-close {
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+}
+.sync-modal-close:hover {
+    color: var(--text-main);
+    border-color: var(--border-focus);
+}
+.sync-modal-desc {
+    margin: 0;
+    font-size: 0.76rem;
+    line-height: 1.55;
+    color: var(--text-muted);
+}
+.sync-modal-desc code {
+    background: var(--bg-input);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: var(--accent);
+    font-size: 0.72rem;
+}
+.sync-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.sync-field label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+.sync-field input {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-main);
+    padding: 8px 10px;
+    border-radius: 7px;
+    font-size: 0.82rem;
+    box-sizing: border-box;
+}
+.sync-field input:focus {
+    outline: none;
+    border-color: var(--border-focus);
+}
+.sync-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.sync-btn {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-main);
+    padding: 7px 11px;
+    border-radius: 7px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.sync-btn:hover {
+    border-color: var(--border-focus);
+}
+.sync-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+.sync-btn.primary {
+    background: var(--accent-bg);
+    border-color: rgba(59, 130, 246, 0.5);
+    color: var(--accent);
+}
+.sync-btn.danger {
+    background: var(--bear-bg);
+    border-color: rgba(239, 68, 68, 0.4);
+    color: var(--bear);
+}
+.sync-status-box {
+    font-size: 0.75rem;
+    line-height: 1.5;
+    padding: 8px 11px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    word-break: break-word;
+}
+.sync-status-box.ok {
+    background: var(--bull-bg);
+    border-color: rgba(16, 185, 129, 0.4);
+    color: var(--bull);
+}
+.sync-status-box.err {
+    background: var(--bear-bg);
+    border-color: rgba(239, 68, 68, 0.45);
+    color: var(--bear);
+}
+.sync-status-box.info {
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+}

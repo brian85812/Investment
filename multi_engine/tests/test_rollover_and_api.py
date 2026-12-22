@@ -135,6 +135,8 @@ class TestRolloverAndSummary(unittest.TestCase):
                     self.assertIsNot(root_mod.app, root_mod.legacy_sc_app)
                     html = root_mod.app.test_client().get("/").get_data(as_text=True)
                     self.assertIn("多引擎", html)
+                    self.assertIn("cloud-sync-btn", html)
+                    self.assertIn("sync-modal", html)
                     self.assertNotIn("最近目標變更", html)
                 finally:
                     if added:

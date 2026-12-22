@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=7">
+    <link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
     <div class="terminal-shell">
@@ -29,6 +29,7 @@
                 <span id="global-action-pill" class="action-pill neutral">載入訊號中...</span>
                 <span id="data-date-tag" class="date-tag font-mono">--</span>
                 <button id="refresh-btn" class="btn-ghost hidden" type="button" title="強制重新抓取最新行情">↻ 更新</button>
+                <button id="cloud-sync-btn" class="btn-ghost cloud-sync-btn" type="button" title="跨裝置雲端同步 (GitHub Secret Gist)">☁️ 雲端同步</button>
             </div>
         </header>
 
@@ -204,6 +205,36 @@
         </main>
     </div>
 
-    <script src="/static/script.js?v=17"></script>
+    <!-- 跨裝置雲端同步設定 Modal (GitHub Secret Gist) -->
+    <div id="sync-modal" class="sync-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+        <div class="sync-modal-card">
+            <div class="sync-modal-head">
+                <h3 id="sync-modal-title">☁️ 跨裝置即時同步（GitHub Secret Gist）</h3>
+                <button id="sync-modal-close" class="sync-modal-close" type="button" aria-label="關閉">×</button>
+            </div>
+            <p class="sync-modal-desc">
+                瀏覽器直連 GitHub 私人 Gist，<b>Render 與 GitHub Pages 兩邊互通</b>。金鑰僅存於各自裝置本機，不會經過伺服器。<br>
+                建立方式：GitHub <code>Settings → Developer settings → Personal access tokens → Tokens (classic)</code> → <b>只勾選 <code>gist</code></b>。首次使用 <b>Gist ID 留空</b> 即可自動建立私人 Gist。
+            </p>
+            <div class="sync-field">
+                <label for="sync-token-input">GitHub Token（僅需 <code>gist</code> 權限）</label>
+                <input id="sync-token-input" class="font-mono" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_... 或 github_pat_...">
+            </div>
+            <div class="sync-field">
+                <label for="sync-gist-input">Secret Gist ID（留空自動建立）</label>
+                <input id="sync-gist-input" class="font-mono" type="text" autocomplete="off" spellcheck="false" placeholder="留空即自動建立私人 Gist">
+            </div>
+            <div class="sync-btn-row">
+                <button id="sync-save-btn" class="sync-btn primary" type="button">💾 儲存並啟用同步</button>
+                <button id="sync-pull-btn" class="sync-btn" type="button">🔄 立即從雲端拉取</button>
+                <button id="sync-push-btn" class="sync-btn" type="button">⬆️ 立即上傳至雲端</button>
+                <button id="sync-pair-btn" class="sync-btn" type="button">📱 複製手機配對連結</button>
+                <button id="sync-clear-btn" class="sync-btn danger" type="button">🗑️ 停用同步</button>
+            </div>
+            <div id="sync-modal-status" class="sync-status-box info">尚未設定雲端同步（目前僅存於本機瀏覽器 localStorage）。</div>
+        </div>
+    </div>
+
+    <script src="/static/script.js?v=18"></script>
 </body>
 </html>

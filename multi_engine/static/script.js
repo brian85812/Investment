@@ -1,11 +1,19 @@
 (() => {
     const STORAGE_KEY = "me_dash_v1_state";
     const REFRESH_KEY = "me_dash_v1_fx_init";
+    const GIST_CFG_KEY = "me_dash_v1_gist_cfg";
+    const GIST_FILENAME = "multi_engine_state.json";
     let PAYLOAD = null;
     let ACTIVE_TAB = "us";
     let IS_FLASK = true;
     let INPUTS_BOUND = false;
     let SYNC_POLL_TIMER = null;
+    let GIST_ETAG = null;
+    let CLOUD_PUSH_TIMER = null;
+    let CLOUD_POLL_TIMER = null;
+    let LAST_CLOUD_PULL_AT = 0;
+    let CLOUD_SYNC_IN_FLIGHT = false;
+    let CLOUD_SYNC_BOUND = false;
 
     const DEFAULT_STATE = {
         usStock: 120000,
@@ -28,7 +36,82 @@
         holdInputModeTw: "value",
         autoSyncUsPool: false,
         autoSyncTwPool: false,
+        _updatedAt: 0,
     };
+
+    function loadGistCfg() {
+        try {
+            const raw = localStorage.getItem(GIST_CFG_KEY);
+            if (!raw) return null;
+            const obj = JSON.parse(raw);
+            if (obj && typeof obj.token === "string" && obj.token.trim()) {
+                return { token: obj.token.trim(), gistId: String(obj.gistId || "").trim() };
+            }
+            return null;
+        } catch {
+            return null;
+        }
+    }
+
+    function saveGistCfg(cfg) {
+        try {
+            if (!cfg || !cfg.token) {
+                localStorage.removeItem(GIST_CFG_KEY);
+            } else {
+                localStorage.setItem(GIST_CFG_KEY, JSON.stringify({
+                    token: cfg.token.trim(),
+                    gistId: String(cfg.gistId || "").trim(),
+                }));
+            }
+        } catch {
+            // ignore storage errors
+        }
+    }
+
+    function base64UrlEncodeUtf8(str) {
+        const bytes = new TextEncoder().encode(str);
+        let bin = "";
+        bytes.forEach((b) => { bin += String.fromCharCode(b); });
+        return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    function base64UrlDecodeUtf8(b64u) {
+        let s = b64u.replace(/-/g, "+").replace(/_/g, "/");
+        while (s.length % 4) s += "=";
+        const bin = atob(s);
+        const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        return new TextDecoder().decode(bytes);
+    }
+
+    let gistCfg = loadGistCfg();
+    let pairedFromHash = false;
+
+    function consumePairingHash() {
+        const hash = window.location.hash || "";
+        const m = hash.match(/(?:^#|&)sync=([A-Za-z0-9\-_]+)/);
+        if (!m) return;
+        try {
+            const parsed = JSON.parse(base64UrlDecodeUtf8(m[1]));
+            const t = String(parsed?.t || "").trim();
+            const g = String(parsed?.g || "").trim();
+            if (t && g) {
+                gistCfg = { token: t, gistId: g };
+                saveGistCfg(gistCfg);
+                GIST_ETAG = null;
+                pairedFromHash = true;
+            }
+        } catch {
+            // ignore invalid pairing hash
+        } finally {
+            try {
+                window.history.replaceState(null, "", window.location.pathname + window.location.search);
+            } catch {
+                // ignore history errors
+            }
+        }
+    }
+
+    consumePairingHash();
 
     function loadState() {
         try {
@@ -40,12 +123,445 @@
         }
     }
 
-    function saveState(st) {
+    function saveState(st, opts = {}) {
+        if (!opts.preserveTimestamp) {
+            st._updatedAt = Date.now();
+        }
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(st));
         } catch {
             // ignore storage quota errors
         }
+        if (!opts.skipCloudPush) {
+            scheduleCloudPush();
+        }
+    }
+
+    function serializeSyncState() {
+        const out = {};
+        Object.keys(DEFAULT_STATE).forEach((k) => {
+            out[k] = state[k] !== undefined ? state[k] : DEFAULT_STATE[k];
+        });
+        out._updatedAt = Number(state._updatedAt) || 0;
+        return out;
+    }
+
+    function fmtClockHHMM(tsMs = Date.now()) {
+        const d = new Date(tsMs);
+        return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    }
+
+    function setCloudSyncBadge(mode, text) {
+        const btn = document.getElementById("cloud-sync-btn");
+        if (!btn) return;
+        btn.classList.remove("synced", "syncing", "error");
+        if (mode === "ok") btn.classList.add("synced");
+        else if (mode === "syncing") btn.classList.add("syncing");
+        else if (mode === "error") btn.classList.add("error");
+        btn.textContent = text;
+    }
+
+    function setSyncModalStatus(kind, msg) {
+        const box = document.getElementById("sync-modal-status");
+        if (!box) return;
+        box.className = `sync-status-box ${kind || "info"}`;
+        box.textContent = msg;
+    }
+
+    function formatGistHttpError(status, detail = "") {
+        if (status === 401) return "Token 無效或已過期 (HTTP 401)，請重新建立只勾選 gist 的 Token。";
+        if (status === 403) return `權限不足或達到 GitHub API 上限 (HTTP 403)${detail ? `：${detail}` : ""}`;
+        if (status === 404) return "找不到這個 Secret Gist ID (HTTP 404)，請清空 Gist ID 讓系統重建或核對 ID。";
+        return `GitHub 同步失敗 (HTTP ${status})${detail ? `：${detail}` : ""}`;
+    }
+
+    function applyCloudState(remote, { forceRender = false } = {}) {
+        if (!remote || typeof remote !== "object") return;
+        Object.keys(DEFAULT_STATE).forEach((k) => {
+            if (k === "_updatedAt") return;
+            if (Object.prototype.hasOwnProperty.call(remote, k) && remote[k] !== undefined) {
+                state[k] = remote[k];
+            }
+        });
+        state._updatedAt = Number(remote._updatedAt) || Date.now();
+        if (Number.isFinite(Number(remote.fx)) && Number(remote.fx) > 0) {
+            try { localStorage.setItem(REFRESH_KEY, "1"); } catch {}
+        }
+        saveState(state, { skipCloudPush: true, preserveTimestamp: true });
+
+        if (!PAYLOAD) return;
+        const fieldMap = [
+            ["in-us-stock", "usStock"],
+            ["in-us-cash", "usCash"],
+            ["in-tw-stock", "twStock"],
+            ["in-tw-cash", "twCash"],
+            ["in-fx", "fx"],
+            ["pos-mnq", "posMnq"],
+            ["pos-tmf", "posTmf"],
+            ["pos-1oz", "pos1oz"],
+            ["pos-10y", "pos10y"],
+            ["pos-mcl", "posMcl"],
+            ["in-ibit-val", "ibitValUsd"],
+        ];
+        fieldMap.forEach(([id, key]) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            if (forceRender || document.activeElement !== el) {
+                el.value = state[key];
+            }
+        });
+        renderIbitSatellite(PAYLOAD.ibit_satellite);
+        const activeEl = document.activeElement;
+        const inScreener = Boolean(activeEl && document.getElementById("screener-body")?.contains(activeEl));
+        if (forceRender || !inScreener) {
+            renderScreenerTab();
+        }
+        syncAutoPoolsFromHoldings(false, true);
+        renderCalculatorOutputs();
+    }
+
+    async function createSecretGist(token) {
+        setCloudSyncBadge("syncing", "☁️ 建立中...");
+        const payloadObj = serializeSyncState();
+        if (!payloadObj._updatedAt) {
+            state._updatedAt = Date.now();
+            payloadObj._updatedAt = state._updatedAt;
+            saveState(state, { skipCloudPush: true, preserveTimestamp: true });
+        }
+        const r = await fetch("https://api.github.com/gists", {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/vnd.github+json",
+                "Content-Type": "application/json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            body: JSON.stringify({
+                description: "Multi-Engine Dashboard Portfolio State (Private)",
+                public: false,
+                files: {
+                    [GIST_FILENAME]: {
+                        content: JSON.stringify(payloadObj, null, 2),
+                    },
+                },
+            }),
+        });
+        if (!r.ok) {
+            let msg = "";
+            try { msg = (await r.json()).message || ""; } catch {}
+            throw new Error(formatGistHttpError(r.status, msg));
+        }
+        const data = await r.json();
+        const etag = r.headers.get("ETag");
+        if (etag) GIST_ETAG = etag;
+        gistCfg = { token, gistId: String(data.id || "").trim() };
+        saveGistCfg(gistCfg);
+        const clk = fmtClockHHMM();
+        setCloudSyncBadge("ok", `☁️ 已同步 ${clk}`);
+        setSyncModalStatus("ok", `已自動建立私人 Gist（ID：${gistCfg.gistId}）並上傳目前數字（${clk}）。接著按「複製手機配對連結」即可配對手機！`);
+        return gistCfg.gistId;
+    }
+
+    async function pushCloudState({ silent = false } = {}) {
+        if (!gistCfg || !gistCfg.token || !gistCfg.gistId) return false;
+        if (CLOUD_SYNC_IN_FLIGHT) {
+            scheduleCloudPush();
+            return false;
+        }
+        CLOUD_SYNC_IN_FLIGHT = true;
+        setCloudSyncBadge("syncing", "☁️ 上傳中...");
+        try {
+            const payloadObj = serializeSyncState();
+            const r = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistCfg.gistId)}`, {
+                method: "PATCH",
+                headers: {
+                    Authorization: `Bearer ${gistCfg.token}`,
+                    Accept: "application/vnd.github+json",
+                    "Content-Type": "application/json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                },
+                body: JSON.stringify({
+                    files: {
+                        [GIST_FILENAME]: {
+                            content: JSON.stringify(payloadObj, null, 2),
+                        },
+                    },
+                }),
+            });
+            if (!r.ok) {
+                let msg = "";
+                try { msg = (await r.json()).message || ""; } catch {}
+                const errText = formatGistHttpError(r.status, msg);
+                setCloudSyncBadge("error", "☁️ 同步失敗");
+                setSyncModalStatus("err", errText);
+                if (!silent) throw new Error(errText);
+                return false;
+            }
+            const etag = r.headers.get("ETag");
+            if (etag) GIST_ETAG = etag;
+            const clk = fmtClockHHMM();
+            setCloudSyncBadge("ok", `☁️ 已同步 ${clk}`);
+            setSyncModalStatus("ok", `已上傳最新狀態至 Secret Gist（ID：${gistCfg.gistId} · ${clk}）。`);
+            return true;
+        } catch (err) {
+            const msg = String(err?.message || err || "網路錯誤");
+            setCloudSyncBadge("error", "☁️ 同步失敗");
+            setSyncModalStatus("err", msg);
+            if (!silent) throw err;
+            return false;
+        } finally {
+            CLOUD_SYNC_IN_FLIGHT = false;
+        }
+    }
+
+    async function pullCloudState({ forceOverride = false, silent = false } = {}) {
+        if (!gistCfg || !gistCfg.token || !gistCfg.gistId) return false;
+        if (CLOUD_SYNC_IN_FLIGHT) return false;
+        CLOUD_SYNC_IN_FLIGHT = true;
+        LAST_CLOUD_PULL_AT = Date.now();
+        if (!silent) setCloudSyncBadge("syncing", "☁️ 同步中...");
+        try {
+            const headers = {
+                Authorization: `Bearer ${gistCfg.token}`,
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            };
+            if (!forceOverride && GIST_ETAG) {
+                headers["If-None-Match"] = GIST_ETAG;
+            }
+            const r = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistCfg.gistId)}`, {
+                method: "GET",
+                headers,
+                cache: "no-store",
+            });
+            if (r.status === 304) {
+                const clk = fmtClockHHMM();
+                setCloudSyncBadge("ok", `☁️ 已同步 ${clk}`);
+                return true;
+            }
+            if (!r.ok) {
+                let msg = "";
+                try { msg = (await r.json()).message || ""; } catch {}
+                const errText = formatGistHttpError(r.status, msg);
+                setCloudSyncBadge("error", "☁️ 同步失敗");
+                setSyncModalStatus("err", errText);
+                if (!silent) throw new Error(errText);
+                return false;
+            }
+            const etag = r.headers.get("ETag");
+            if (etag) GIST_ETAG = etag;
+            const data = await r.json();
+            const fileObj = data?.files?.[GIST_FILENAME];
+            if (!fileObj || typeof fileObj.content !== "string") {
+                CLOUD_SYNC_IN_FLIGHT = false;
+                if (!silent) setSyncModalStatus("info", "雲端 Gist 尚無狀態檔，將上傳本機目前數字。");
+                return await pushCloudState({ silent });
+            }
+            const remote = JSON.parse(fileObj.content);
+            const remoteTs = Number(remote?._updatedAt) || 0;
+            const localTs = Number(state._updatedAt) || 0;
+            const clk = fmtClockHHMM();
+            if (forceOverride || remoteTs > localTs) {
+                applyCloudState(remote, { forceRender: forceOverride });
+                setCloudSyncBadge("ok", `☁️ 已同步 ${clk}`);
+                setSyncModalStatus("ok", `已從雲端拉取最新狀態並套用（ID：${gistCfg.gistId} · ${clk}）。`);
+            } else if (localTs > remoteTs) {
+                CLOUD_SYNC_IN_FLIGHT = false;
+                return await pushCloudState({ silent });
+            } else {
+                setCloudSyncBadge("ok", `☁️ 已同步 ${clk}`);
+                if (!silent) setSyncModalStatus("ok", `本機與雲端已一致（ID：${gistCfg.gistId} · ${clk}）。`);
+            }
+            return true;
+        } catch (err) {
+            const msg = String(err?.message || err || "網路錯誤");
+            setCloudSyncBadge("error", "☁️ 同步失敗");
+            setSyncModalStatus("err", msg);
+            if (!silent) throw err;
+            return false;
+        } finally {
+            CLOUD_SYNC_IN_FLIGHT = false;
+        }
+    }
+
+    function scheduleCloudPush() {
+        if (!gistCfg || !gistCfg.token || !gistCfg.gistId) return;
+        if (CLOUD_PUSH_TIMER) clearTimeout(CLOUD_PUSH_TIMER);
+        setCloudSyncBadge("syncing", "☁️ 待上傳...");
+        CLOUD_PUSH_TIMER = setTimeout(() => {
+            CLOUD_PUSH_TIMER = null;
+            pushCloudState({ silent: true });
+        }, 1200);
+    }
+
+    function stopCloudAutoSync() {
+        if (CLOUD_PUSH_TIMER) {
+            clearTimeout(CLOUD_PUSH_TIMER);
+            CLOUD_PUSH_TIMER = null;
+        }
+        if (CLOUD_POLL_TIMER) {
+            clearInterval(CLOUD_POLL_TIMER);
+            CLOUD_POLL_TIMER = null;
+        }
+    }
+
+    function startCloudAutoSync() {
+        stopCloudAutoSync();
+        if (!gistCfg || !gistCfg.token || !gistCfg.gistId) {
+            setCloudSyncBadge("idle", "☁️ 雲端同步");
+            return;
+        }
+        pullCloudState({ silent: true });
+        CLOUD_POLL_TIMER = setInterval(() => {
+            if (document.visibilityState === "visible" && !CLOUD_PUSH_TIMER) {
+                pullCloudState({ silent: true });
+            }
+        }, 30000);
+    }
+
+    function bindCloudSyncModal() {
+        if (CLOUD_SYNC_BOUND) return;
+        CLOUD_SYNC_BOUND = true;
+        const openBtn = document.getElementById("cloud-sync-btn");
+        const modal = document.getElementById("sync-modal");
+        const closeBtn = document.getElementById("sync-modal-close");
+        const tokenInp = document.getElementById("sync-token-input");
+        const gistInp = document.getElementById("sync-gist-input");
+        const saveBtn = document.getElementById("sync-save-btn");
+        const pullBtn = document.getElementById("sync-pull-btn");
+        const pushBtn = document.getElementById("sync-push-btn");
+        const pairBtn = document.getElementById("sync-pair-btn");
+        const clearBtn = document.getElementById("sync-clear-btn");
+        if (!openBtn || !modal) return;
+
+        const openModal = () => {
+            if (tokenInp) tokenInp.value = gistCfg?.token || "";
+            if (gistInp) gistInp.value = gistCfg?.gistId || "";
+            if (gistCfg?.gistId) {
+                setSyncModalStatus("ok", `已連線至 Secret Gist（ID：${gistCfg.gistId}）。修改任一欄位約 1 秒後自動上傳，另一台切回分頁自動更新。`);
+            }
+            modal.classList.remove("hidden");
+        };
+        const closeModal = () => modal.classList.add("hidden");
+
+        openBtn.addEventListener("click", openModal);
+        if (closeBtn) closeBtn.addEventListener("click", closeModal);
+        modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && !modal.classList.contains("hidden")) closeModal();
+        });
+
+        const withBusy = async (btn, fn) => {
+            if (!btn) return;
+            const orig = btn.textContent;
+            btn.disabled = true;
+            try { await fn(); } catch (err) {
+                setSyncModalStatus("err", String(err?.message || err || "操作失敗"));
+            } finally {
+                btn.disabled = false;
+                btn.textContent = orig;
+            }
+        };
+
+        if (saveBtn) {
+            saveBtn.addEventListener("click", () => withBusy(saveBtn, async () => {
+                const token = (tokenInp?.value || "").trim();
+                const gid = (gistInp?.value || "").trim();
+                if (!token) {
+                    setSyncModalStatus("err", "請先貼上只勾選 gist 權限的 GitHub Token。");
+                    return;
+                }
+                GIST_ETAG = null;
+                if (!gid) {
+                    const newId = await createSecretGist(token);
+                    if (gistInp) gistInp.value = newId;
+                    startCloudAutoSync();
+                } else {
+                    gistCfg = { token, gistId: gid };
+                    saveGistCfg(gistCfg);
+                    await pullCloudState({ forceOverride: false, silent: false });
+                    startCloudAutoSync();
+                }
+            }));
+        }
+
+        if (pullBtn) {
+            pullBtn.addEventListener("click", () => withBusy(pullBtn, async () => {
+                if (!gistCfg?.token || !gistCfg?.gistId) {
+                    setSyncModalStatus("err", "請先儲存有效的 Token 與 Gist ID。");
+                    return;
+                }
+                await pullCloudState({ forceOverride: true, silent: false });
+            }));
+        }
+
+        if (pushBtn) {
+            pushBtn.addEventListener("click", () => withBusy(pushBtn, async () => {
+                if (!gistCfg?.token || !gistCfg?.gistId) {
+                    setSyncModalStatus("err", "請先儲存有效的 Token 與 Gist ID。");
+                    return;
+                }
+                state._updatedAt = Date.now();
+                saveState(state, { skipCloudPush: true, preserveTimestamp: true });
+                await pushCloudState({ silent: false });
+            }));
+        }
+
+        if (pairBtn) {
+            pairBtn.addEventListener("click", () => withBusy(pairBtn, async () => {
+                if (!gistCfg?.token || !gistCfg?.gistId) {
+                    setSyncModalStatus("err", "請先按「儲存並啟用同步」建立 Gist 後再複製配對連結。");
+                    return;
+                }
+                const encoded = base64UrlEncodeUtf8(JSON.stringify({ t: gistCfg.token, g: gistCfg.gistId }));
+                const pairUrl = `${window.location.origin}${window.location.pathname}#sync=${encoded}`;
+                let copied = false;
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(pairUrl);
+                        copied = true;
+                    }
+                } catch {}
+                if (!copied) {
+                    const ta = document.createElement("textarea");
+                    ta.value = pairUrl;
+                    ta.style.position = "fixed";
+                    ta.style.opacity = "0";
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try { copied = document.execCommand("copy"); } catch {}
+                    ta.remove();
+                }
+                if (copied) {
+                    setSyncModalStatus("ok", "已複製手機配對連結！傳給自己（如 Line Keep）在手機點開即自動配對並清除網址列金鑰。請勿分享給他人。");
+                } else {
+                    window.prompt("請手動複製此手機配對連結（勿外流）：", pairUrl);
+                }
+            }));
+        }
+
+        if (clearBtn) {
+            clearBtn.addEventListener("click", () => {
+                gistCfg = null;
+                GIST_ETAG = null;
+                saveGistCfg(null);
+                stopCloudAutoSync();
+                if (tokenInp) tokenInp.value = "";
+                if (gistInp) gistInp.value = "";
+                setCloudSyncBadge("idle", "☁️ 雲端同步");
+                setSyncModalStatus("info", "已停用雲端同步（本機數字仍保留在 localStorage，雲端 Gist 未刪除）。");
+            });
+        }
+
+        const onWakePull = () => {
+            if (!gistCfg?.token || !gistCfg?.gistId || CLOUD_PUSH_TIMER) return;
+            if (Date.now() - LAST_CLOUD_PULL_AT < 5000) return;
+            pullCloudState({ silent: true });
+        };
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") onWakePull();
+        });
+        window.addEventListener("focus", onWakePull);
     }
 
     const state = loadState();
@@ -179,7 +695,7 @@
         // Initialize FX from live quote if user has never touched it
         if (!localStorage.getItem(REFRESH_KEY) && PAYLOAD?.quotes?.USD_TWD) {
             state.fx = Number(PAYLOAD.quotes.USD_TWD);
-            saveState(state);
+            saveState(state, { skipCloudPush: true, preserveTimestamp: true });
         }
         map.forEach(([id, key]) => {
             const el = document.getElementById(id);
@@ -994,7 +1510,7 @@
         });
     }
 
-    function syncAutoPoolsFromHoldings(renderCalc = false) {
+    function syncAutoPoolsFromHoldings(renderCalc = false, silentInit = false) {
         if (!PAYLOAD?.screener) return false;
         let changed = false;
         const counts = { us: 0, tw: 0 };
@@ -1018,7 +1534,7 @@
                 }
             }
         });
-        if (changed) saveState(state);
+        if (changed) saveState(state, silentInit ? { skipCloudPush: true, preserveTimestamp: true } : undefined);
         updatePoolSyncNotes(counts);
         if (renderCalc) renderCalculatorOutputs();
         return changed;
@@ -2471,7 +2987,7 @@
         document.getElementById("loading-box").classList.add("hidden");
         document.getElementById("main-content").classList.remove("hidden");
         bindCalculatorInputs();
-        syncAutoPoolsFromHoldings(false);
+        syncAutoPoolsFromHoldings(false, true);
         renderCalculatorOutputs();
     }
 
@@ -2531,10 +3047,16 @@
         });
     }
 
+    bindCloudSyncModal();
+    if (pairedFromHash) {
+        setSyncModalStatus("ok", `手機配對成功！已綁定私人 Gist（ID：${gistCfg.gistId}），網址列金鑰已自動清除。`);
+    }
+
     fetchPayload()
         .then((data) => {
             PAYLOAD = data;
             renderAll();
+            startCloudAutoSync();
             scheduleSyncPoll(data.generated_at);
         })
         .catch((err) => {
