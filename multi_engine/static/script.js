@@ -589,6 +589,23 @@
             .replace(/"/g, "&quot;");
     }
 
+    function fmtDaysAgo(dateStr, refDateStr = null) {
+        if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr))) return "";
+        const [y1, m1, d1] = String(dateStr).split("-").map(Number);
+        const t1 = Date.UTC(y1, m1 - 1, d1);
+        let t2;
+        if (refDateStr && /^\d{4}-\d{2}-\d{2}$/.test(String(refDateStr))) {
+            const [y2, m2, d2] = String(refDateStr).split("-").map(Number);
+            t2 = Date.UTC(y2, m2 - 1, d2);
+        } else {
+            const now = new Date();
+            t2 = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+        }
+        const diff = Math.round((t2 - t1) / 86400000);
+        if (!Number.isFinite(diff) || diff < 0) return "";
+        return diff === 0 ? "今天" : `${diff}天前`;
+    }
+
     async function fetchPayload() {
         const loadingTextEl = document.querySelector("#loading-box p");
         const REMOTE_MIRROR_URL = "https://brian85812.github.io/Investment/api_multi_engine.json";
@@ -783,11 +800,29 @@
         const mnqRiskNotional = Math.max(mnqActNotional, mnqCurNotional);
         const tmfRiskNotional = Math.max(tmfActNotional, tmfCurNotional);
 
+        const svLast = PAYLOAD.semivol?.last_change;
+        const svLastKind = svLast?.trigger_type === "emerg_down" ? "🚨急煞" : "週五";
+        const svLastAgo = svLast ? fmtDaysAgo(svLast.date, PAYLOAD.semivol?.asof_date) : "";
+        const svLastHtml = svLast
+            ? `<div style="color:var(--text-dim);font-size:0.7rem;margin-top:2px">SV ${escapeHtml(svLast.date)} (${(svLast.from_scale * 100).toFixed(0)}%➔${(svLast.to_scale * 100).toFixed(0)}% · ${svLastKind}${svLastAgo ? ` · ${svLastAgo}` : ""})</div>`
+            : "";
+        const formatScLastHtml = (scCard) => {
+            const lc = scCard?.last_signal_change;
+            if (!lc) return `<span style="color:var(--text-dim)">--</span>${svLastHtml}`;
+            const ago = fmtDaysAgo(lc.date, scCard.date);
+            return `<div>SC ${escapeHtml(lc.date)} (${lc.from_lev}x➔${lc.to_lev}x${ago ? ` · ${ago}` : ""})</div>${svLastHtml}`;
+        };
+        const vixLast = PAYLOAD.cta?.vix_boost_last_change;
+        const vixLastHtml = vixLast
+            ? `<div style="color:var(--text-dim);font-size:0.7rem;margin-top:2px">VIX×${Number(vixLast.to_mult).toFixed(2)} (${escapeHtml(vixLast.date)})</div>`
+            : "";
+
         const rows = [
             {
                 sym: "MNQ",
                 desc: "微那指期 (USD)",
                 engine: `SC ${scUs.raw_sc_target}x×0.8 × SV ${(svScale * 100).toFixed(0)}%`,
+                lastActHtml: formatScLastHtml(scUs),
                 pxStr: `${fmtNum(nqPx, 0)} 點`,
                 unitStr: `US$ ${fmtNum(mnqUnitUsd, 0)}`,
                 targetNotional: `US$ ${fmtNum(mnqTargetUsd, 0)}`,
@@ -803,6 +838,7 @@
                 sym: "TMF",
                 desc: "微台指期 (TWD)",
                 engine: `SC ${scTw.raw_sc_target}x×0.8 × SV ${(svScale * 100).toFixed(0)}%`,
+                lastActHtml: formatScLastHtml(scTw),
                 pxStr: `${fmtNum(twiiPx, 0)} 點`,
                 unitStr: `NT$ ${fmtNum(tmfUnitTwd, 0)}`,
                 targetNotional: `NT$ ${fmtNum(tmfTargetTwd, 0)}`,
@@ -836,6 +872,11 @@
             const engineLabel = leg.direction_invert
                 ? `CTA ${wPctStr}%${boostNote}${capNote} (⚠️殖利率反向：債多=空10Y)`
                 : `CTA ${wPctStr}%${boostNote} (不受煞車縮減)`;
+            const legLc = leg.last_change;
+            const legAgo = legLc ? fmtDaysAgo(legLc.date, leg.date) : "";
+            const legLastHtml = legLc
+                ? `<div>${escapeHtml(legLc.date)} (${(legLc.from_w * 100).toFixed(1)}%➔${(legLc.to_w * 100).toFixed(1)}%${legAgo ? ` · ${legAgo}` : ""})</div>${vixLastHtml}`
+                : `<span style="color:var(--text-dim)">--</span>${vixLastHtml}`;
             const pxStr = isDv01 ? `${fmtNum(px, 2)}% (10Y殖利率)` : `${fmtNum(px, 2)}`;
             const unitStr = isDv01 ? `DV01 $10 ≈ US$ ${fmtNum(unitUsd, 0)}` : `US$ ${fmtNum(unitUsd, 0)}`;
             const targetNotional = leg.direction_invert
@@ -845,6 +886,7 @@
                 sym,
                 desc: leg.futures_name,
                 engine: engineLabel,
+                lastActHtml: legLastHtml,
                 pxStr,
                 unitStr,
                 targetNotional,
@@ -881,6 +923,7 @@
                 <tr>
                     <td><b>${escapeHtml(r.sym)}</b><br><span style="color:var(--text-muted);font-size:0.72rem">${escapeHtml(r.desc)}</span></td>
                     <td style="color:var(--text-muted)">${escapeHtml(r.engine)}</td>
+                    <td class="last-act-cell" style="font-size:0.74rem;line-height:1.35;white-space:nowrap">${r.lastActHtml}</td>
                     <td>${r.pxStr} / ${r.unitStr}</td>
                     <td>${r.targetNotional}</td>
                     <td><b>${r.targetQty} 口</b></td>
@@ -1015,7 +1058,10 @@
         const delta = Number(card.final_target_lev) - Number(card.final_yesterday_lev);
         const deltaStr = Math.abs(delta) < 0.005 ? "維持不變" : `${delta > 0 ? "+" : ""}${delta.toFixed(2)}x`;
         const deltaCls = Math.abs(delta) < 0.005 ? "neutral" : (delta > 0 ? "bull" : "bear");
-        const lastChg = card.last_signal_change ? `${card.last_signal_change.date} (${card.last_signal_change.from_lev}x➔${card.last_signal_change.to_lev}x)` : "--";
+        const lastChgAgo = card.last_signal_change ? fmtDaysAgo(card.last_signal_change.date, card.date) : "";
+        const lastChg = card.last_signal_change
+            ? `${card.last_signal_change.date} (${card.last_signal_change.from_lev}x➔${card.last_signal_change.to_lev}x${lastChgAgo ? ` · ${lastChgAgo}` : ""})`
+            : "--";
 
         el.innerHTML = `
             <div class="card-head">
@@ -1076,7 +1122,11 @@
         const el = document.getElementById("card-sv25");
         const activePct = (Number(sv.active_scale) * 100).toFixed(0);
         const rawPct = (Number(sv.raw_scale) * 100).toFixed(0);
-        const lastChg = sv.last_change ? `${sv.last_change.date} (${(sv.last_change.from_scale * 100).toFixed(0)}%➔${(sv.last_change.to_scale * 100).toFixed(0)}%)` : "近期無觸發";
+        const svAgo = sv.last_change ? fmtDaysAgo(sv.last_change.date, sv.asof_date) : "";
+        const svKind = sv.last_change?.trigger_type === "emerg_down" ? "🚨平日急煞" : "週五例行";
+        const lastChg = sv.last_change
+            ? `${sv.last_change.date} (${(sv.last_change.from_scale * 100).toFixed(0)}%➔${(sv.last_change.to_scale * 100).toFixed(0)}% · ${svKind}${svAgo ? ` · ${svAgo}` : ""})`
+            : "近期無觸發";
         const friAlert = sv.emerg_triggered_on_latest_bar
             ? `<span class="badge bear">🚨 本日觸發平日急煞 (降幅≥25%)</span>`
             : (sv.would_trigger_friday
@@ -1231,9 +1281,13 @@
         }
 
         const dist = sat.dist_to_50ma_pct;
+        const ibAgo = sat.last_change ? fmtDaysAgo(sat.last_change.date, sat.asof_date) : "";
         const lastChg = sat.last_change
-            ? `${sat.last_change.date} (${sat.last_change.from_on ? "多➔空" : "空➔多"})`
+            ? `${sat.last_change.date} (${sat.last_change.from_on ? "多➔空" : "空➔多"}${ibAgo ? ` · ${ibAgo}` : ""})`
             : "近期無切換";
+        const lastTrigPx = (sat.last_change && Number.isFinite(Number(sat.last_change.btc_close)) && Number.isFinite(Number(sat.last_change.sma_50)))
+            ? `$${fmtNum(sat.last_change.btc_close, 0)} vs 50MA $${fmtNum(sat.last_change.sma_50, 0)}`
+            : "--";
         const previewBadge = sat.would_flip_friday
             ? `<span class="badge warning">⚠️ 盤中預告：若週五維持將翻${sat.raw_signal_on ? "多" : "空"}</span>`
             : `<span class="badge neutral">鎖定週五 ${escapeHtml(sat.latest_friday_date || "--")}</span>`;
@@ -1263,6 +1317,10 @@
                     <div class="sparkline-box">
                         <div class="spark-head font-mono"><span>近 60 日 BTC-USD vs 50MA</span><span>藍線 BTC / 橘線 50MA</span></div>
                         ${renderIbitSparkline(sat.history)}
+                    </div>
+                    <div class="mini-stats font-mono">
+                        <div><span>最近翻轉</span><b>${escapeHtml(lastChg)}</b></div>
+                        <div><span>觸發當時價位</span><b>${escapeHtml(lastTrigPx)}</b></div>
                     </div>
                 </div>
 
@@ -1299,7 +1357,12 @@
 
     function renderCtaSection(cta) {
         const vixTag = cta.vix_boost_label ? ` ｜ ${cta.vix_boost_label}` : "";
-        document.getElementById("cta-rule-sub").textContent = `${cta.rule_summary}（資料日：${cta.asof_date}${vixTag}）`;
+        const vbLast = cta.vix_boost_last_change;
+        const vbLastAgo = vbLast ? fmtDaysAgo(vbLast.date, cta.asof_date) : "";
+        const vbLastNote = vbLast
+            ? `VIX倍率最近切換：${vbLast.date} (×${Number(vbLast.from_mult).toFixed(2)}➔×${Number(vbLast.to_mult).toFixed(2)}${vbLastAgo ? ` · ${vbLastAgo}` : ""})`
+            : "";
+        document.getElementById("cta-rule-sub").textContent = `${cta.rule_summary}（資料日：${cta.asof_date}${vixTag}${vbLastNote ? ` ｜ ${vbLastNote}` : ""}）`;
         document.getElementById("cta-gross-tag").textContent = `總CTA曝險 ${(cta.total_abs_weight * 100).toFixed(1)}% (美股池 ${(cta.total_us_gross * 100).toFixed(1)}%)`;
 
         const grid = document.getElementById("cta-grid");
@@ -1313,7 +1376,10 @@
             const boostSub = (boostScale > 1.01 && baseWTot !== null)
                 ? ` · 基礎${baseWTot}%×${boostScale.toFixed(2)}`
                 : "";
-            const lastStr = leg.last_change ? `${leg.last_change.date} (${(leg.last_change.from_w * 100).toFixed(1)}%➔${(leg.last_change.to_w * 100).toFixed(1)}%)` : "--";
+            const legAgo = leg.last_change ? fmtDaysAgo(leg.last_change.date, leg.date) : "";
+            const lastStr = leg.last_change
+                ? `${leg.last_change.date} (${(leg.last_change.from_w * 100).toFixed(1)}%➔${(leg.last_change.to_w * 100).toFixed(1)}%${legAgo ? ` · ${legAgo}` : ""})`
+                : "--";
             const trigBadge = leg.triggered_on_latest_bar
                 ? `<span class="badge warning">⚡ 本日觸發調倉</span>`
                 : (leg.would_trigger_friday ? `<span class="badge purple">週五預期變動</span>` : `<span class="badge neutral">5% 死區內免動</span>`);
@@ -1346,9 +1412,10 @@
                         <div><span>200MA 乖離</span><b>${fmtPct(leg.dist_200_pct, 2, true)}</b></div>
                         <div><span>即時目標權重</span><b>${fmtPct(rawTot, 2, true)}</b></div>
                         <div><span>死區狀態</span><b>${trigBadge}</b></div>
+                        <div><span>最近調倉</span><b>${escapeHtml(lastStr)}</b></div>
                     </div>
                     ${invNote}
-                    <div class="callout-note font-mono">最近調倉：${escapeHtml(lastStr)}</div>
+                    <div class="callout-note font-mono">基礎倉位最近調倉：${escapeHtml(lastStr)}${vbLastNote ? ` ｜ ${escapeHtml(vbLastNote)}` : ""}</div>
                 </article>`;
         }).join("");
     }

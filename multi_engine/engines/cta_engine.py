@@ -509,6 +509,7 @@ def compute_cta_dashboard(
     vix_boost_changed_today = False
     vix_would_boost_friday = False
     vix_degraded = False
+    vix_boost_last_change = None
 
     for spec in CTA_SPECS:
         tk = spec["signal_ticker"]
@@ -521,6 +522,9 @@ def compute_cta_dashboard(
         df_vb = compute_weekly_vix_boost_series(df_leg.index, vix_series, thr=vix_boost_thr, mult=vix_boost_mult)
         if df_vb.attrs.get("degraded"):
             vix_degraded = True
+        vb_events = df_vb.attrs.get("events", [])
+        if vb_events:
+            vix_boost_last_change = vb_events[-1]
 
         events = df_leg.attrs.get("events", [])
         last_ev = events[-1] if events else None
@@ -644,6 +648,7 @@ def compute_cta_dashboard(
         "vix_boost_scale": vix_boost_scale_latest,
         "vix_boost_active": vix_boost_active,
         "vix_boost_changed_today": vix_boost_changed_today,
+        "vix_boost_last_change": vix_boost_last_change,
         "vix_would_boost_friday": vix_would_boost_friday,
         "vix_boost_label": vix_boost_label,
         "vix_degraded": vix_degraded,

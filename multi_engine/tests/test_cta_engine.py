@@ -127,6 +127,11 @@ class TestCtaEngine(unittest.TestCase):
         dash_lo = compute_cta_dashboard(prices_map=px_map, vix_series=vix_calm)
         self.assertTrue(dash_hi["vix_boost_active"])
         self.assertFalse(dash_lo["vix_boost_active"])
+        self.assertIn("vix_boost_last_change", dash_hi)
+        self.assertIn("vix_boost_last_change", dash_lo)
+        if dash_hi["vix_boost_last_change"] is not None:
+            for k in ("date", "from_mult", "to_mult"):
+                self.assertIn(k, dash_hi["vix_boost_last_change"])
         by_leg_hi = {l["key"]: l for l in dash_hi["legs"]}
         by_leg_lo = {l["key"]: l for l in dash_lo["legs"]}
         self.assertAlmostEqual(by_leg_lo["GLD"]["active_total_weight"], 0.15, places=3)
