@@ -903,3 +903,134 @@ body {
     background: var(--bg-elevated);
     color: var(--text-muted);
 }
+
+/* 3秒行動駕駛艙 ＋ 可收合明細抽屜 */
+.cockpit-card {
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border-width: 1px;
+    border-style: solid;
+}
+.cockpit-card.ok {
+    border-color: rgba(16, 185, 129, 0.35);
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.06), var(--bg-card));
+}
+.cockpit-card.act {
+    border-color: rgba(245, 158, 11, 0.5);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), var(--bg-card));
+}
+.cockpit-card.danger {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: linear-gradient(135deg, rgba(239, 68, 68, 0.1), var(--bg-card));
+}
+.cockpit-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.cockpit-head-left {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.cockpit-verdict {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-main);
+}
+.cockpit-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.cockpit-pill {
+    font-size: 0.72rem;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+.cockpit-pill.ok { color: var(--bull); border-color: rgba(16, 185, 129, 0.35); background: var(--bull-bg); }
+.cockpit-pill.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.4); background: var(--warn-bg); }
+.cockpit-pill.danger { color: var(--bear); border-color: rgba(239, 68, 68, 0.45); background: var(--bear-bg); }
+.cockpit-toggle-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.cockpit-urgent-list {
+    margin: 0;
+}
+.cockpit-notes {
+    border-top: 1px dashed var(--border-subtle);
+    padding-top: 8px;
+}
+.cockpit-notes > summary {
+    cursor: pointer;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    list-style: none;
+    user-select: none;
+}
+.cockpit-notes > summary::-webkit-details-marker { display: none; }
+.cockpit-notes > ul { margin-top: 8px; }
+
+.section-drawer {
+    padding: 0;
+    margin-bottom: 14px;
+    overflow: hidden;
+}
+.drawer-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 16px;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+    flex-wrap: wrap;
+}
+.drawer-summary::-webkit-details-marker { display: none; }
+.drawer-summary:hover { background: rgba(255, 255, 255, 0.02); }
+.drawer-summary-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.drawer-title {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--text-main);
+}
+.drawer-inner {
+    padding: 0 16px 16px;
+    border-top: 1px solid var(--border-subtle);
+}
+.drawer-inner > .grid-3,
+.drawer-inner > .rollover-grid {
+    margin-top: 14px;
+}
+.drawer-sub {
+    display: block;
+    margin: 10px 0 12px;
+}
+.drawer-screener-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 12px 0;
+}
+.section-drawer[open] > .drawer-summary .drawer-chevron {
+    color: var(--accent);
+}

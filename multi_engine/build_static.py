@@ -71,7 +71,7 @@ def write_json_atomic(path: Path, data: dict) -> None:
 
 
 def format_telegram_summary(payload: dict) -> str:
-    """Tiered Chinese summary: daily SC, Friday SV25/CTA, screener & rollover alerts."""
+    """Concise 3-second action-first Chinese summary (actions first, compact status below)."""
     asof = payload.get("asof") or {}
     sc = payload.get("scheme_c") or {}
     us_sc = sc.get("us") or {}
@@ -80,51 +80,63 @@ def format_telegram_summary(payload: dict) -> str:
     cta = payload.get("cta") or {}
     gs = payload.get("global_status") or {}
 
+    sv_pct = round(float(sv.get("active_scale", 1.0)) * 100)
     sv_emerg_tag = " 🚨平日急煞" if sv.get("emerg_triggered_on_latest_bar") else ""
-    header = "⚡ 多引擎戰情室每日彙報" if not gs.get("has_action") else "🚨 多引擎戰情室【調倉 / 到期提醒】"
-    lines = [
-        header,
-        f"📅 美股 {asof.get('us', '--')} | 台股 {asof.get('tw', '--')}",
-        "",
-        f"【引擎① 大盤 SC×0.8×SV25】",
-        f"• 🇺🇸 MNQ: 裸SC {us_sc.get('raw_sc_target', '--')}x ➔ 最終 {us_sc.get('final_target_lev', '--')}x ({us_sc.get('state_label', '--')})",
-        f"• 🇹🇼 TMF: 裸SC {tw_sc.get('raw_sc_target', '--')}x ➔ 最終 {tw_sc.get('final_target_lev', '--')}x ({tw_sc.get('state_label', '--')})",
-        "",
-        f"【引擎④ 下行煞車 SV25_db15 (+平日急煞25%)】",
-        f"• 21日下行波動 {sv.get('downside_semivol_pct', '--')}% | 現行倍率 {round(float(sv.get('active_scale', 1.0)) * 100):.0f}%{sv_emerg_tag}",
-        "",
-        f"【引擎③ 週五黃金 CTA (總資產比重)】",
-    ]
-    if cta.get("vix_boost_label"):
-        lines.append(f"• {cta['vix_boost_label']}")
+    items = gs.get("items") or []
+    has_act = bool(gs.get("has_action") or items)
+    header = (
+        f"🚨 多引擎戰情｜今日有動作 (美 {asof.get('us', '--')} / 台 {asof.get('tw', '--')})"
+        if has_act
+        else f"✅ 多引擎戰情｜今日免操作 (美 {asof.get('us', '--')} / 台 {asof.get('tw', '--')})"
+    )
+    lines = [header]
+
+    if items:
+        lines.append("")
+        lines.append("▶ 今日動作：")
+        for item in items:
+            lines.append(f"  • {item}")
+
+    lines.append("")
+    lines.append(
+        f"• 大盤：MNQ {us_sc.get('final_target_lev', '--')}x (裸{us_sc.get('raw_sc_target', '--')}x)"
+        f"｜TMF {tw_sc.get('final_target_lev', '--')}x (裸{tw_sc.get('raw_sc_target', '--')}x)"
+        f"｜SV25_db15 {sv_pct}%{sv_emerg_tag}"
+    )
+
+    leg_parts = []
     for leg in cta.get("legs") or []:
         w_pct = float(leg.get("active_total_weight", 0.0)) * 100.0
-        inv_note = " (⚠️10Y下單反向)" if leg.get("direction_invert") else ""
-        lines.append(
-            f"• {leg.get('futures_symbol')} ({leg.get('signal_ticker')}): {leg.get('direction_label')} {w_pct:+.1f}%{inv_note}"
-        )
+        inv_tag = "(反向)" if leg.get("direction_invert") else ""
+        leg_parts.append(f"{leg.get('futures_symbol')} {w_pct:+.1f}%{inv_tag}")
+    if cta.get("vix_boost_active"):
+        vix_short = f"VIX×{float(cta.get('vix_boost_mult', 1.75)):.2f}"
+    else:
+        vix_short = "×1.00"
+    if leg_parts:
+        lines.append(f"• CTA ({vix_short})：{'｜'.join(leg_parts)}")
 
     ibit = payload.get("ibit_satellite")
     if isinstance(ibit, dict):
         btc_c = ibit.get("btc_close")
         btc_ma = ibit.get("btc_sma50")
         dist = ibit.get("dist_to_50ma_pct")
-        ib_px = ibit.get("ibit_price")
         btc_str = f"${btc_c:,.0f}" if isinstance(btc_c, (int, float)) else "--"
         ma_str = f"${btc_ma:,.0f}" if isinstance(btc_ma, (int, float)) else "--"
         dist_str = f"{dist:+.1f}%" if isinstance(dist, (int, float)) else "--"
-        ib_str = f"${ib_px:,.2f}" if isinstance(ib_px, (int, float)) else "--"
-        lines.append("")
-        lines.append("【🛰️ 選配衛星 IBIT 5% (BTC > 50MA｜永不補血・>8%收割)】")
         lines.append(
-            f"• BTC {btc_str} vs 50MA {ma_str} ({dist_str}) ➔ {ibit.get('status_label', '--')} (IBIT {ib_str})"
+            f"• IBIT 50MA (永不補血)：{ibit.get('status_label', '--')}（BTC {btc_str} vs {ma_str}, {dist_str}）"
         )
 
-    if gs.get("items"):
-        lines.append("")
-        lines.append("🔔 本期提醒：")
-        for item in gs["items"]:
-            lines.append(f"  - {item}")
+    rep = payload.get("health_report")
+    if isinstance(rep, dict):
+        st_raw = str(rep.get("overall_status", "unknown"))
+        icon = {"green": "🟢", "yellow": "🟡", "red": "🔴"}.get(st_raw, "⚪")
+        hy_bps = (rep.get("hy_oas") or {}).get("latest_bps")
+        hy_txt = f"HY OAS {hy_bps}bps" if hy_bps is not None else "HY OAS --"
+        red_items = rep.get("red_items") or []
+        red_txt = f"｜紅線：{', '.join(str(x) for x in red_items)}" if red_items else ""
+        lines.append(f"• 哨兵：{icon} {hy_txt}{red_txt}")
 
     return "\n".join(lines)
 
@@ -185,7 +197,7 @@ def build_static(notify: bool = False) -> dict:
     from app import compute_full_dashboard
 
     payload = compute_full_dashboard(refresh_live=True)
-    # Also attach latest health_report if available on disk
+    # Also attach latest health_report; run dry-run sentinel automatically when missing
     for hp in (DASHBOARD_DIR / "cache" / "last_health_report.json", DIST_DIR / "health_report.json"):
         if hp.exists():
             try:
@@ -193,6 +205,12 @@ def build_static(notify: bool = False) -> dict:
                 break
             except Exception:
                 pass
+    if payload.get("health_report") is None:
+        try:
+            from health_check import run_health_check
+            payload["health_report"] = run_health_check(mode="dry-run", dashboard_payload=payload)
+        except Exception as exc:
+            print(f"⚠️ 體制哨兵建置期略過: {exc}")
     DIST_DIR.mkdir(parents=True, exist_ok=True)
 
     json_path = DIST_DIR / "api_multi_engine.json"

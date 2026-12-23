@@ -187,8 +187,9 @@ def compute_full_dashboard(refresh_live: bool = True) -> dict:
         card["final_target_lev"] = round(card["sc_80_target"] * scale_sv, 4)
         card["final_yesterday_lev"] = round(card["sc_80_yesterday"] * scale_sv, 4)
 
-    # Action summary for top pill
+    # Separate real new/urgent actions from ongoing background status notes
     action_items = []
+    status_notes = []
     if sc_data["us"].get("signal_changed_today"):
         action_items.append(f"美股 SC 變動 ({sc_data['us']['raw_sc_yesterday']:.2f}x ➔ {sc_data['us']['raw_sc_target']:.2f}x)")
     if sc_data["tw"].get("signal_changed_today"):
@@ -198,11 +199,11 @@ def compute_full_dashboard(refresh_live: bool = True) -> dict:
     elif semivol_data.get("triggered_on_latest_bar"):
         action_items.append(f"SV25 煞車觸發 ➔ {scale_sv * 100:.0f}%")
     if cta_data.get("any_action_latest"):
-        action_items.append("週五 CTA 觸發調倉")
+        action_items.append("週五 CTA3 觸發調倉")
     if cta_data.get("vix_boost_changed_today"):
         action_items.append(f"CTA VIX恐慌加碼切換 ({cta_data.get('vix_boost_label', '')})")
     elif cta_data.get("vix_boost_active"):
-        action_items.append(f"CTA VIX恐慌加碼啟動中 (×{cta_data.get('vix_boost_mult', 1.75):.2f})")
+        status_notes.append(f"CTA VIX恐慌加碼啟動中 (×{cta_data.get('vix_boost_mult', 1.75):.2f})")
     if ibit_data.get("triggered_on_latest_friday"):
         if ibit_data.get("active_signal_on"):
             action_items.append("🛰️ 週五 IBIT 5% 衛星翻多 (BTC > 50MA)：下週一買進 5% IBIT")
@@ -242,7 +243,7 @@ def compute_full_dashboard(refresh_live: bool = True) -> dict:
     us_dt = sc_data["us"].get("date") or cta_data.get("asof_date")
     tw_dt = sc_data["tw"].get("date") or us_dt
 
-    return {
+    payload = {
         "schema_version": 1,
         "strategy_version": "v2026.12-U10 (U65/45 核心 + 5% IBIT 50MA永不補血衛星 + SV25平日急煞25% + 黃金CTA3 + RankTilt)",
         "generated_at": now_tp.strftime("%Y-%m-%d %H:%M:%S UTC+8"),
@@ -251,6 +252,7 @@ def compute_full_dashboard(refresh_live: bool = True) -> dict:
             "has_action": len(action_items) > 0,
             "headline": "今日有調倉／到期提醒" if action_items else "今日系統穩定・免調倉動作",
             "items": action_items,
+            "status_notes": status_notes,
             "degraded_warnings": degraded_warnings,
             "is_stale": bool(sc_data["us"].get("is_stale") or sc_data["tw"].get("is_stale")),
         },
@@ -290,6 +292,20 @@ def compute_full_dashboard(refresh_live: bool = True) -> dict:
         "rollovers": rollovers,
         "health_report": _load_cached_health_report(),
     }
+
+    health_stale = (
+        payload["health_report"] is None
+        or not LAST_HEALTH_PATH.exists()
+        or (time.time() - LAST_HEALTH_PATH.stat().st_mtime) > 43200
+    )
+    if health_stale and os.environ.get("SKIP_AUTO_HEALTH_CHECK") != "1":
+        try:
+            from health_check import run_health_check
+            payload["health_report"] = run_health_check(mode="dry-run", dashboard_payload=payload)
+        except Exception as exc:
+            print(f"⚠️ 體制哨兵自動巡檢略過: {exc}")
+
+    return payload
 
 
 def refresh_cache(force: bool = False) -> Optional[dict]:

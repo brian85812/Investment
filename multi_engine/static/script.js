@@ -14,6 +14,8 @@
     let LAST_CLOUD_PULL_AT = 0;
     let CLOUD_SYNC_IN_FLIGHT = false;
     let CLOUD_SYNC_BOUND = false;
+    let DRAWERS_AUTO_OPENED = false;
+    let TOGGLE_ALL_BOUND = false;
 
     const DEFAULT_STATE = {
         usStock: 120000,
@@ -2817,16 +2819,24 @@
     }
 
     function renderUserDriftBanner(diag) {
-        const banner = document.getElementById("user-drift-banner");
-        if (!banner || !PAYLOAD?.screener) return;
-        const items = [];
+        const cockpit = document.getElementById("today-cockpit");
+        const verdictEl = document.getElementById("cockpit-verdict");
+        const pillsEl = document.getElementById("cockpit-pills");
+        const urgentList = document.getElementById("cockpit-urgent-list");
+        const notesDrawer = document.getElementById("cockpit-notes-drawer");
+        const notesList = document.getElementById("cockpit-notes-list");
+        const notesCount = document.getElementById("cockpit-notes-count");
+        if (!cockpit || !PAYLOAD?.screener) return;
 
-        // 0. Backend data/quote/proxy degradation warnings
+        const urgentItems = [];
+        const noteItems = [];
+
+        // 0. Backend data/quote/proxy degradation warnings (urgent)
         const warnSeen = new Set();
         const addDegraded = (txt) => {
             if (!txt || warnSeen.has(txt)) return;
             warnSeen.add(txt);
-            items.push({ cls: "danger", html: `⚠️ <b>[系統資料警訊]</b> ${escapeHtml(txt)}` });
+            urgentItems.push({ cls: "danger", html: `⚠️ <b>[系統資料警訊]</b> ${escapeHtml(txt)}` });
         };
         (PAYLOAD.global_status?.degraded_warnings || []).forEach(addDegraded);
         if (warnSeen.size === 0) {
@@ -2843,26 +2853,75 @@
             }
         }
 
-        // 0b. Mandatory SV25 deep stock-cut alerts (when futures are already 0!)
+        // 0b. Mandatory SV25 deep stock-cut alerts (urgent)
         if (diag.usStockCutUsd > 100 && diag.usStock > 0) {
             const cutPct = (diag.usStockCutUsd / diag.usStock) * 100;
-            items.push({
+            urgentItems.push({
                 cls: "danger",
-                html: `🚨 <b>[SV25 深度急煞：美股期貨已歸零，須減碼現股！]</b> 依 U10 風控須等比例減碼美股現股約 <b>US$ ${fmtNum(diag.usStockCutUsd, 0)}</b>（每檔約減 <b>${cutPct.toFixed(1)}%</b>），避免實際回撤超出回測控制！`,
+                html: `🚨 <b>[SV25 深度急煞：美股須減碼現股]</b> 期貨已歸零，須等比例減碼美股現股約 <b>US$ ${fmtNum(diag.usStockCutUsd, 0)}</b>（每檔約減 <b>${cutPct.toFixed(1)}%</b>）。`,
             });
         }
         if (diag.twStockCutTwd > 5000 && diag.twStock > 0) {
             const cutPct = (diag.twStockCutTwd / diag.twStock) * 100;
-            items.push({
+            urgentItems.push({
                 cls: "danger",
-                html: `🚨 <b>[SV25 深度急煞：台股期貨已歸零，須減碼現股！]</b> 依 U10 風控須等比例減碼台股現股約 <b>NT$ ${fmtNum(diag.twStockCutTwd, 0)}</b>（每檔約減 <b>${cutPct.toFixed(1)}%</b>），避免實際回撤超出回測控制！`,
+                html: `🚨 <b>[SV25 深度急煞：台股須減碼現股]</b> 期貨已歸零，須等比例減碼台股現股約 <b>NT$ ${fmtNum(diag.twStockCutTwd, 0)}</b>（每檔約減 <b>${cutPct.toFixed(1)}%</b>）。`,
             });
         }
 
-        // 1 & 2. Single-stock fat-finger anomaly (>=20% danger, 15%-18% trim warn) & 6. Stock sum mismatch
+        // 0c. Actionable futures outside buffer (urgent)
+        const futCount = (diag.actionableFutures || []).length;
+        if (futCount > 0) {
+            const legsTxt = diag.actionableFutures
+                .map((x) => `${escapeHtml(x.sym)} ${x.diff > 0 ? `買 +${x.diff}` : `賣 ${x.diff}`} 口`)
+                .join("、");
+            urgentItems.push({
+                cls: "warn",
+                html: `⚡ <b>[期貨待下單]</b> 超出緩衝帶：<b>${legsTxt}</b>（見下方試算表）`,
+            });
+        }
+
+        // 0d. New engine signal events today / rebalance windows / rollovers / red sentinel
+        const scUs = PAYLOAD.scheme_c?.us || {};
+        const scTw = PAYLOAD.scheme_c?.tw || {};
+        const sv = PAYLOAD.semivol || {};
+        const cta = PAYLOAD.cta || {};
+        const sat = PAYLOAD.ibit_satellite;
+        if (scUs.signal_changed_today) {
+            urgentItems.push({ cls: "warn", html: `🇺🇸 <b>[美股 SC 變階]</b> ${scUs.raw_sc_yesterday}x ➔ ${scUs.raw_sc_target}x（最終 ${Number(scUs.final_target_lev).toFixed(2)}x）` });
+        }
+        if (scTw.signal_changed_today) {
+            urgentItems.push({ cls: "warn", html: `🇹🇼 <b>[台股 SC 變階]</b> ${scTw.raw_sc_yesterday}x ➔ ${scTw.raw_sc_target}x（最終 ${Number(scTw.final_target_lev).toFixed(2)}x）` });
+        }
+        if (sv.emerg_triggered_on_latest_bar) {
+            urgentItems.push({ cls: "danger", html: `🚨 <b>[SV25 平日急煞]</b> 降幅≥25%，核心倍率切至 <b>${(Number(sv.active_scale) * 100).toFixed(0)}%</b>` });
+        } else if (sv.triggered_on_latest_bar) {
+            urgentItems.push({ cls: "warn", html: `⚡ <b>[SV25 週五調倉]</b> 核心倍率切至 <b>${(Number(sv.active_scale) * 100).toFixed(0)}%</b>` });
+        }
+        if (cta.any_action_latest) {
+            urgentItems.push({ cls: "warn", html: `🧭 <b>[週五黃金 CTA3 調倉]</b> 請展開 CTA 明細核對 1OZ / 10Y / MCL 目標口數` });
+        }
+        if (PAYLOAD.screener?.us?.is_rebalance_window) {
+            urgentItems.push({ cls: "warn", html: `🇺🇸 <b>[美股月底換股窗]</b> 餘 ${PAYLOAD.screener.us.days_to_rebalance} 天` });
+        }
+        if (PAYLOAD.screener?.tw?.is_rebalance_window) {
+            urgentItems.push({ cls: "warn", html: `🇹🇼 <b>[台股季末換股窗]</b> 餘 ${PAYLOAD.screener.tw.days_to_rebalance} 天` });
+        }
+        (PAYLOAD.rollovers || []).forEach((rv) => {
+            if (rv.phase === "deadline") {
+                urgentItems.push({ cls: "danger", html: `🚨 <b>[${escapeHtml(rv.symbol)} 結算逼近]</b> ${escapeHtml(rv.badge)}（${escapeHtml(rv.contract_pair)}）` });
+            } else if (rv.phase === "go") {
+                noteItems.push({ cls: "info", html: `📆 <b>[${escapeHtml(rv.symbol)} 轉倉觀察窗]</b> ${escapeHtml(rv.badge)}（確認持倉若已在遠月可忽略）` });
+            }
+        });
+        if (PAYLOAD.health_report?.has_red) {
+            urgentItems.push({ cls: "danger", html: `🩺 <b>[體制哨兵紅燈]</b> ${escapeHtml((PAYLOAD.health_report.red_items || []).join("、"))}` });
+        }
+
+        // 1 & 2. Single-stock fat-finger anomaly (>=20% urgent, 15%-18% note) & stock-sum mismatch (note)
         [
-            { mkt: "us", label: "美股", holdKey: "heldUs", cur: "US$", autoSync: Boolean(state.autoSyncUsPool), poolKey: "usStock", inputId: "in-us-stock" },
-            { mkt: "tw", label: "台股", holdKey: "heldTw", cur: "NT$", autoSync: Boolean(state.autoSyncTwPool), poolKey: "twStock", inputId: "in-tw-stock" },
+            { mkt: "us", label: "美股", holdKey: "heldUs", cur: "US$", autoSync: Boolean(state.autoSyncUsPool) },
+            { mkt: "tw", label: "台股", holdKey: "heldTw", cur: "NT$", autoSync: Boolean(state.autoSyncTwPool) },
         ].forEach((cfg) => {
             const scr = PAYLOAD.screener[cfg.mkt];
             if (!scr) return;
@@ -2877,14 +2936,14 @@
                     const wPct = (e.value / poolAmt) * 100.0;
                     const tgtPct = bannerTargets[e.symbol]?.pct ?? 10.0;
                     if (wPct >= 20.0) {
-                        items.push({
+                        urgentItems.push({
                             cls: "danger",
-                            html: `🚨 <b>[${cfg.label}個股異常超重]</b> <code>${escapeHtml(e.symbol)}</code> 佔主動池 <b>${wPct.toFixed(1)}%</b>（遠超目標 ${tgtPct.toFixed(1)}%），請檢查是否誤下多倍或未更新部位！`,
+                            html: `🚨 <b>[${cfg.label}個股異常超重]</b> <code>${escapeHtml(e.symbol)}</code> 佔主動池 <b>${wPct.toFixed(1)}%</b>（遠超目標 ${tgtPct.toFixed(1)}%），請核對是否誤下多倍！`,
                         });
                     } else if (wPct >= 15.0) {
-                        items.push({
+                        noteItems.push({
                             cls: "warn",
-                            html: `✂️ <b>[${cfg.label}飆股達標]</b> <code>${escapeHtml(e.symbol)}</code> 佔主動池 <b>${wPct.toFixed(1)}%</b>（破 15% 削峰線，下次換股日削回目標 ${tgtPct.toFixed(1)}%）`,
+                            html: `✂️ <b>[${cfg.label}飆股達標]</b> <code>${escapeHtml(e.symbol)}</code> 佔主動池 <b>${wPct.toFixed(1)}%</b>（下次換股削回目標 ${tgtPct.toFixed(1)}%）`,
                         });
                     }
                 });
@@ -2893,88 +2952,113 @@
             if (!cfg.autoSync && sumVal > 0 && enteredPool > 0) {
                 const gapPct = (Math.abs(sumVal - enteredPool) / enteredPool) * 100.0;
                 if (gapPct > 2.0) {
-                    items.push({
+                    noteItems.push({
                         cls: "info",
-                        html: `🔄 <b>[${cfg.label}個股合計與上方不一致]</b> 下方個股合計 <b>${cfg.cur} ${fmtNum(sumVal, 0)}</b> vs 上方證券池 <b>${cfg.cur} ${fmtNum(enteredPool, 0)}</b>（差 ${gapPct.toFixed(1)}%） <button type="button" class="btn-small" data-quick-sync="${cfg.mkt}">一鍵同步上方</button>`,
+                        html: `🔄 <b>[${cfg.label}個股合計不一致]</b> 明細 <b>${cfg.cur} ${fmtNum(sumVal, 0)}</b> vs 上方 <b>${cfg.cur} ${fmtNum(enteredPool, 0)}</b>（差 ${gapPct.toFixed(1)}%） <button type="button" class="btn-small" data-quick-sync="${cfg.mkt}">一鍵同步</button>`,
                     });
                 }
             }
         });
 
-        // 3. Intra-market drift (> ±5% from US 65/35, TW 45/55)
-        const usTgt = diag.usActTgtPct ?? 65;
-        const twTgt = diag.twActTgtPct ?? 45;
-        if (!diag.usInBand && diag.usTotalUsd > 0) {
-            const act = diag.usIntraDeltaUsd > 0 ? "偏多（用期貨新現金或季末調回）" : "偏少（補現股）";
-            items.push({
-                cls: "warn",
-                html: `⚖️ <b>[美股個股/期貨現金跑掉]</b> 目前 <b>${diag.usActRatio.toFixed(1)}% / ${(100 - diag.usActRatio).toFixed(1)}%</b>（目標 ${(usTgt - 5).toFixed(0)}%~${(usTgt + 5).toFixed(0)}%）：個股${diag.usIntraDeltaUsd > 0 ? "超配" : "短少"} <b>US$ ${fmtNum(Math.abs(diag.usIntraDeltaUsd), 0)}</b> — ${act}`,
-            });
-        }
-        if (!diag.twInBand && diag.twTotalTwd > 0) {
-            const act = diag.twIntraDeltaTwd > 0 ? "偏多（用新現金或季末調回）" : "偏少（補現股）";
-            items.push({
-                cls: "warn",
-                html: `⚖️ <b>[台股個股/期貨現金跑掉]</b> 目前 <b>${diag.twActRatio.toFixed(1)}% / ${(100 - diag.twActRatio).toFixed(1)}%</b>（目標 ${(twTgt - 5).toFixed(0)}%~${(twTgt + 5).toFixed(0)}%）：個股${diag.twIntraDeltaTwd > 0 ? "超配" : "短少"} <b>NT$ ${fmtNum(Math.abs(diag.twIntraDeltaTwd), 0)}</b> — ${act}`,
-            });
-        }
-
         // 3b. IBIT 5% Satellite actionable alerts
-        const sat = PAYLOAD.ibit_satellite;
         if (sat && diag.ibitValUsd > 0 && diag.grandTotalUsd > 0) {
             const satPct = (diag.ibitValUsd / diag.grandTotalUsd) * 100;
             const capPct = (Number(sat.trim_cap) || 0.08) * 100;
             if (!sat.active_signal_on) {
-                items.push({
+                urgentItems.push({
                     cls: "danger",
-                    html: `🛰️ <b>[IBIT 衛星翻空]</b> BTC-USD ≤ 50MA，請清倉目前持有之 <b>US$ ${fmtNum(diag.ibitValUsd, 0)}</b> IBIT 轉停 USD 短債！`,
+                    html: `🛰️ <b>[IBIT 衛星翻空]</b> BTC-USD ≤ 50MA，請清倉 <b>US$ ${fmtNum(diag.ibitValUsd, 0)}</b> IBIT 轉停短債！`,
                 });
             } else if (satPct >= capPct) {
                 const trimAmt = Math.max(0, diag.ibitValUsd - diag.grandTotalUsd * (Number(sat.target_weight) || 0.05));
-                items.push({
+                urgentItems.push({
                     cls: "warn",
-                    html: `✂️ <b>[IBIT 衛星單向收割]</b> 目前佔比 <b>${satPct.toFixed(1)}%</b>（突破 ${capPct.toFixed(0)}% 線）：建議賣出 <b>US$ ${fmtNum(trimAmt, 0)}</b> 利潤匯回美／台主盤！`,
+                    html: `✂️ <b>[IBIT 衛星收割]</b> 佔比 <b>${satPct.toFixed(1)}%</b> ≥ ${capPct.toFixed(0)}%，賣出 <b>US$ ${fmtNum(trimAmt, 0)}</b> 匯回主盤`,
                 });
             }
+        } else if (sat && sat.triggered_on_latest_friday) {
+            urgentItems.push({
+                cls: "warn",
+                html: `🛰️ <b>[IBIT 週五翻${sat.active_signal_on ? "多" : "空"}]</b> BTC ${sat.active_signal_on ? ">" : "≤"} 50MA（見衛星卡片）`,
+            });
         }
 
-        // 4. Cross-market 60/40 drift (> ±8% Q-end/Fri band)
+        // Ongoing status notes & non-urgent portfolio drift notes (collapsed by default)
+        (PAYLOAD.global_status?.status_notes || []).forEach((sn) => {
+            noteItems.push({ cls: "info", html: `⚡ ${escapeHtml(sn)}` });
+        });
+        const usTgt = diag.usActTgtPct ?? 65;
+        const twTgt = diag.twActTgtPct ?? 45;
+        if (!diag.usInBand && diag.usTotalUsd > 0) {
+            const act = diag.usIntraDeltaUsd > 0 ? "偏多（用新現金或季末調回）" : "偏少（換股日用池內現金補）";
+            noteItems.push({
+                cls: "warn",
+                html: `⚖️ <b>[美股池內配比]</b> <b>${diag.usActRatio.toFixed(1)}% / ${(100 - diag.usActRatio).toFixed(1)}%</b>（目標 ${usTgt}%±5%）：個股${diag.usIntraDeltaUsd > 0 ? "超配" : "短少"} <b>US$ ${fmtNum(Math.abs(diag.usIntraDeltaUsd), 0)}</b> — ${act}`,
+            });
+        }
+        if (!diag.twInBand && diag.twTotalTwd > 0) {
+            const act = diag.twIntraDeltaTwd > 0 ? "偏多（用新現金或季末調回）" : "偏少（換股日補現股）";
+            noteItems.push({
+                cls: "warn",
+                html: `⚖️ <b>[台股池內配比]</b> <b>${diag.twActRatio.toFixed(1)}% / ${(100 - diag.twActRatio).toFixed(1)}%</b>（目標 ${twTgt}%±5%）：個股${diag.twIntraDeltaTwd > 0 ? "超配" : "短少"} <b>NT$ ${fmtNum(Math.abs(diag.twIntraDeltaTwd), 0)}</b> — ${act}`,
+            });
+        }
         if (diag.crossDev > 8 && diag.totalUsd > 0) {
             const fillMsg = diag.moveUsd > 0
                 ? `新資金優先補美股約 <b>US$ ${fmtNum(diag.moveUsd, 0)}</b>`
                 : `新資金優先補台股約 <b>NT$ ${fmtNum(-diag.moveUsd * diag.fx, 0)}</b>`;
-            items.push({
-                cls: "warn",
-                html: `🌐 <b>[美台跨市場配比跑掉]</b> 目前美 <b>${diag.usShareActual.toFixed(1)}%</b> / 台 <b>${(100 - diag.usShareActual).toFixed(1)}%</b>（±8%預警帶 52%～68%）：${fillMsg}`,
+            noteItems.push({
+                cls: "info",
+                html: `🌐 <b>[美台跨市場配比]</b> 美 <b>${diag.usShareActual.toFixed(1)}%</b> / 台 <b>${(100 - diag.usShareActual).toFixed(1)}%</b>（目標 60/40 ±8%）：${fillMsg}`,
             });
         }
 
-        // 5. Actionable futures contracts outside buffer
-        if (diag.actionableFutures && diag.actionableFutures.length > 0) {
-            const legsTxt = diag.actionableFutures
-                .map((x) => `${escapeHtml(x.sym)} ${x.diff > 0 ? `買 +${x.diff}` : `賣 ${x.diff}`} 口`)
-                .join("、");
-            items.push({
-                cls: "warn",
-                html: `⚡ <b>[期貨口數偏離目標]</b> 與理論目標有差（超出緩衝帶）：<b>${legsTxt}</b>，請見下方一鍵下單表！`,
-            });
+        const hasDanger = urgentItems.some((x) => x.cls === "danger");
+        cockpit.classList.remove("hidden", "ok", "act", "danger");
+        cockpit.classList.add(hasDanger ? "danger" : (urgentItems.length > 0 ? "act" : "ok"));
+        if (verdictEl) {
+            verdictEl.textContent = urgentItems.length > 0
+                ? `${hasDanger ? "🚨" : "⚡"} 今日需執行動作（${urgentItems.length} 項）`
+                : "✅ 今日免下單・系統穩定運作中";
         }
 
-        if (items.length === 0) {
-            banner.classList.add("hidden");
-            banner.innerHTML = "";
-            return;
+        // Compact 4-pill overview
+        const svPct = Math.round(Number(sv.active_scale ?? 1.0) * 100);
+        const svPillCls = svPct >= 99 ? "ok" : (svPct >= 60 ? "warn" : "danger");
+        const ibOn = Boolean(sat?.active_signal_on);
+        const hySt = PAYLOAD.health_report?.overall_status || "unknown";
+        const hyBps = PAYLOAD.health_report?.hy_oas?.latest_bps;
+        const hyCls = hySt === "green" ? "ok" : (hySt === "red" ? "danger" : (hySt === "yellow" ? "warn" : ""));
+        if (pillsEl) {
+            pillsEl.innerHTML = [
+                `<span class="cockpit-pill ${futCount > 0 ? "warn" : "ok"}">期貨待下單 ${futCount}</span>`,
+                `<span class="cockpit-pill ${svPillCls}">SV25 ${svPct}%</span>`,
+                `<span class="cockpit-pill ${ibOn ? "ok" : ""}">IBIT ${ibOn ? "5%多" : "空手"}</span>`,
+                `<span class="cockpit-pill ${hyCls}">哨兵 ${hyBps != null ? `${hyBps}bps` : "--"}</span>`,
+            ].join("");
         }
 
-        banner.classList.remove("hidden");
-        banner.innerHTML = `
-            <div class="drift-banner-head">🛡️ 實帳偏離與防呆即時監測（${items.length} 項提醒）</div>
-            <ul class="drift-list">
-                ${items.map((it) => `<li class="drift-item ${it.cls}">${it.html}</li>`).join("")}
-            </ul>
-        `;
+        if (urgentList) {
+            if (urgentItems.length > 0) {
+                urgentList.classList.remove("hidden");
+                urgentList.innerHTML = urgentItems.map((it) => `<li class="drift-item ${it.cls}">${it.html}</li>`).join("");
+            } else {
+                urgentList.classList.add("hidden");
+                urgentList.innerHTML = "";
+            }
+        }
+        if (notesDrawer && notesList && notesCount) {
+            notesCount.textContent = String(noteItems.length);
+            if (noteItems.length > 0) {
+                notesDrawer.classList.remove("hidden");
+                notesList.innerHTML = noteItems.map((it) => `<li class="drift-item ${it.cls}">${it.html}</li>`).join("");
+            } else {
+                notesDrawer.classList.add("hidden");
+                notesList.innerHTML = "";
+            }
+        }
 
-        banner.querySelectorAll("[data-quick-sync]").forEach((btn) => {
+        cockpit.querySelectorAll("[data-quick-sync]").forEach((btn) => {
             btn.addEventListener("click", () => {
                 const mkt = btn.getAttribute("data-quick-sync");
                 const scr = PAYLOAD?.screener?.[mkt];
@@ -2995,10 +3079,26 @@
                 if (ACTIVE_TAB === mkt) updateScreenerTrimHints();
             });
         });
+
+        // Auto-expand only drawers with active triggers on initial load
+        if (!DRAWERS_AUTO_OPENED) {
+            DRAWERS_AUTO_OPENED = true;
+            const autoOpen = (id, cond) => {
+                const el = document.getElementById(id);
+                if (el && cond) el.open = true;
+            };
+            autoOpen("drawer-sc-sv", Boolean(scUs.signal_changed_today || scTw.signal_changed_today || sv.triggered_on_latest_bar));
+            autoOpen("drawer-cta", Boolean(cta.any_action_latest));
+            autoOpen("drawer-ibit", Boolean(sat?.triggered_on_latest_friday || (sat && diag.ibitValUsd > 0 && !sat.active_signal_on)));
+            autoOpen("drawer-screener", Boolean(PAYLOAD.screener?.us?.is_rebalance_window || PAYLOAD.screener?.tw?.is_rebalance_window));
+            autoOpen("health-drawer", Boolean(PAYLOAD.health_report?.has_red));
+            autoOpen("drawer-rollover", (PAYLOAD.rollovers || []).some((rv) => rv.phase === "deadline"));
+        }
     }
 
     function renderRolloverRadar(list) {
-        document.getElementById("rollover-grid").innerHTML = (list || []).map((rv) => `
+        const items = list || [];
+        document.getElementById("rollover-grid").innerHTML = items.map((rv) => `
             <div class="roll-card">
                 <div class="roll-top">
                     <span class="roll-sym font-mono">${escapeHtml(rv.symbol)}</span>
@@ -3009,6 +3109,35 @@
                 <div class="roll-note">${escapeHtml(rv.note)}</div>
             </div>
         `).join("");
+        const rvPill = document.getElementById("pill-rollover");
+        if (rvPill) {
+            const dead = items.filter((x) => x.phase === "deadline");
+            const go = items.filter((x) => x.phase === "go");
+            if (dead.length > 0) {
+                rvPill.textContent = `🚨 ${dead.map((x) => x.symbol).join("/")}`;
+                rvPill.className = "badge bear font-mono";
+            } else if (go.length > 0) {
+                rvPill.textContent = `🎯 觀察窗: ${go.map((x) => x.symbol).join("/")}`;
+                rvPill.className = "badge warning font-mono";
+            } else {
+                rvPill.textContent = "🟢 暫無急轉";
+                rvPill.className = "badge bull font-mono";
+            }
+        }
+    }
+
+    function bindToggleAllDrawers() {
+        if (TOGGLE_ALL_BOUND) return;
+        TOGGLE_ALL_BOUND = true;
+        const btn = document.getElementById("toggle-all-details-btn");
+        if (!btn) return;
+        const ids = ["drawer-sc-sv", "drawer-cta", "drawer-ibit", "drawer-screener", "health-drawer", "drawer-rollover"];
+        btn.addEventListener("click", () => {
+            const els = ids.map((id) => document.getElementById(id)).filter(Boolean);
+            const anyClosed = els.some((el) => !el.open);
+            els.forEach((el) => { el.open = anyClosed; });
+            btn.textContent = anyClosed ? "⊟ 收合全部明細" : "⊞ 展開全部明細";
+        });
     }
 
     function renderAll() {
@@ -3028,12 +3157,22 @@
             document.getElementById("refresh-btn").classList.remove("hidden");
         }
 
-        const banner = document.getElementById("action-banner");
-        if (gs.items && gs.items.length > 0) {
-            banner.classList.remove("hidden");
-            document.getElementById("action-items-list").innerHTML = gs.items.map((x) => `<li>${escapeHtml(x)}</li>`).join("");
-        } else {
-            banner.classList.add("hidden");
+        const scSvPill = document.getElementById("pill-sc-sv");
+        if (scSvPill) {
+            const usF = Number(PAYLOAD.scheme_c?.us?.final_target_lev ?? 0).toFixed(2);
+            const twF = Number(PAYLOAD.scheme_c?.tw?.final_target_lev ?? 0).toFixed(2);
+            const svP = Math.round(Number(PAYLOAD.semivol?.active_scale ?? 1.0) * 100);
+            scSvPill.textContent = `MNQ ${usF}x · TMF ${twF}x · SV ${svP}%`;
+            scSvPill.className = `badge ${svP >= 99 ? "bull" : (svP >= 60 ? "warning" : "bear")} font-mono`;
+        }
+        const scrPill = document.getElementById("pill-screener");
+        if (scrPill) {
+            const usD = PAYLOAD.screener?.us?.days_to_rebalance;
+            const twD = PAYLOAD.screener?.tw?.days_to_rebalance;
+            const usW = Boolean(PAYLOAD.screener?.us?.is_rebalance_window);
+            const twW = Boolean(PAYLOAD.screener?.tw?.is_rebalance_window);
+            scrPill.textContent = `美餘 ${usD ?? "--"}天 · 台餘 ${twD ?? "--"}天`;
+            scrPill.className = `badge ${(usW || twW) ? "warning" : "neutral"} font-mono`;
         }
 
         renderSchemeCard("card-sc-us", PAYLOAD.scheme_c.us, "🇺🇸 引擎 ①：美股 Scheme C × 0.80");
@@ -3053,6 +3192,7 @@
 
         document.getElementById("loading-box").classList.add("hidden");
         document.getElementById("main-content").classList.remove("hidden");
+        bindToggleAllDrawers();
         bindCalculatorInputs();
         syncAutoPoolsFromHoldings(false, true);
         renderCalculatorOutputs();

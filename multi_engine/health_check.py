@@ -43,7 +43,7 @@ STOCK_ROOT = DASHBOARD_DIR.parent.parent
 
 def _resolve_web_dashboard_dir() -> Path:
     parent = DASHBOARD_DIR.parent
-    if (parent / "app.py").exists() and (parent / "regime_health_check.py").exists():
+    if ((parent / "sc_legacy_app.py").exists() or (parent / "app.py").exists()) and (parent / "regime_health_check.py").exists():
         return parent
     return STOCK_ROOT / "web_dashboard"
 
@@ -233,20 +233,25 @@ def evaluate_periodic_calendar(dashboard_payload: Optional[dict], as_of_date: da
                 "text": f"⚡ {mkt_lbl} SC 變階 ({card.get('raw_sc_yesterday')}x ➔ {card.get('raw_sc_target')}x，最終 {card.get('final_target_lev')}x)",
             })
 
-    # 2. Weekly Friday CTA + SV25_db15
+    # 2. Weekly Friday CTA3 + SV25_db15 (+ Weekday Emergency Down-Brake 25%)
     if sv.get("triggered_on_latest_bar"):
         has_periodic_action = True
+        sv_pct = round(float(sv.get("active_scale", 1.0)) * 100)
+        if sv.get("emerg_triggered_on_latest_bar"):
+            sv_txt = f"🚨 SV25 平日急煞觸發 (降幅≥25%) ➔ 核心倍率 {sv_pct}%"
+        else:
+            sv_txt = f"⚡ SV25_db15 週五觸發調倉 ➔ 核心倍率 {sv_pct}%"
         reminders.append({
             "tier": "weekly",
             "urgent": True,
-            "text": f"⚡ SV25_db15 週五觸發調倉 ➔ 核心倍率 {round(float(sv.get('active_scale', 1.0)) * 100)}%",
+            "text": sv_txt,
         })
     if cta.get("any_action_latest"):
         has_periodic_action = True
         reminders.append({
             "tier": "weekly",
             "urgent": True,
-            "text": "🧭 週五原版 CTA 觸發調倉（請看儀表盤 1OZ / 10Y / MCL 目標口數）",
+            "text": "🧭 週五黃金 CTA3 (含VIX>22×1.75) 觸發調倉（請看儀表盤 1OZ / 10Y / MCL 目標口數）",
         })
 
     # 2b. Weekly Friday IBIT 5% Satellite (BTC > 50MA)
@@ -367,10 +372,18 @@ def format_health_telegram(report: dict) -> str:
     periodic = report.get("periodic") or {}
 
     lines = [
-        f"{icon} <b>多引擎體制哨兵＋週期巡檢 ({asof})</b>",
-        f"• 總燈號：<b>{overall}</b>",
-        f"• 宏觀信貸 (HY OAS)：{esc(hy.get('label', '--'))}",
+        f"{icon} <b>多引擎體制哨兵＋週期巡檢 ({asof})</b>｜總燈號 <b>{overall}</b>",
     ]
+
+    rems = periodic.get("reminders") or []
+    if rems:
+        lines.append("")
+        lines.append("🔔 <b>本週期應辦／提醒事項</b>：")
+        for r in rems:
+            lines.append(f"  - {esc(r.get('text', ''))}")
+        lines.append("")
+
+    lines.append(f"• 宏觀信貸 (HY OAS)：{esc(hy.get('label', '--'))}")
 
     if sc.get("available"):
         a4 = sc.get("alarm4") or {}
@@ -384,24 +397,19 @@ def format_health_telegram(report: dict) -> str:
         irx_v = esc(a3.get("latest_pct"))
         uw_d = esc((l4.get("redline_b") or {}).get("current_uw_days"))
         lines.append(
-            f"• 鬧鐘④ 波動：美 {us_v}% / 台 {tw_v}%（注意：已由 SV25_db15 主動防護）"
+            f"• 鬧鐘④ 波動：美 {us_v}% / 台 {tw_v}%（SV25 主動防護中）"
         )
-        lines.append(f"• 鬧鐘② 箱型破線(2Y)：美 {us_b} 次 / 台 {tw_b} 次")
-        lines.append(f"• 鬧鐘③ 美利率(^IRX)：{irx_v}%｜紅線B水下 {uw_d} 日")
+        lines.append(
+            f"• 鬧鐘② 破線(2Y)：美 {us_b} / 台 {tw_b} 次｜鬧鐘③ ^IRX：{irx_v}%｜水下 {uw_d} 日"
+        )
         if sc.get("red_items"):
             red_str = ", ".join(esc(item) for item in sc["red_items"])
             lines.append(f"🚨 觸發紅線：{red_str}")
     else:
         lines.append(f"• SC 體制檢查：{esc(sc.get('error', '暫無資料'))}")
 
-    rems = periodic.get("reminders") or []
-    if rems:
-        lines.append("")
-        lines.append("🔔 <b>本週期應辦／提醒事項</b>：")
-        for r in rems:
-            lines.append(f"  - {esc(r.get('text', ''))}")
-    else:
-        lines.append("• 本日無月底／季末／轉倉／調倉待辦事項。")
+    if not rems:
+        lines.append("• ✅ 本期無待辦或異常，維持紀律即可。")
 
     return "\n".join(lines)
 

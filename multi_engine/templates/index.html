@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=8">
+    <link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
     <div class="terminal-shell">
@@ -33,14 +33,21 @@
             </div>
         </header>
 
-        <!-- 今日提醒橫幅（僅有事件時顯示） -->
-        <div id="action-banner" class="action-banner hidden">
-            <span class="banner-title">🔔 今日重點提醒：</span>
-            <ul id="action-items-list" class="banner-list"></ul>
-        </div>
-
-        <!-- 個人實帳偏離與防呆警訊列（依使用者填寫的持股/現金/期貨即時偵測） -->
-        <div id="user-drift-banner" class="drift-banner hidden"></div>
+        <!-- 3秒行動駕駛艙（一眼判斷今日要不要動；次要配比提醒預設收合） -->
+        <section id="today-cockpit" class="panel cockpit-card hidden">
+            <div class="cockpit-head">
+                <div class="cockpit-head-left">
+                    <div id="cockpit-verdict" class="cockpit-verdict">載入中...</div>
+                    <div id="cockpit-pills" class="cockpit-pills font-mono"></div>
+                </div>
+                <button id="toggle-all-details-btn" class="btn-small cockpit-toggle-btn" type="button">⊞ 展開全部明細</button>
+            </div>
+            <ul id="cockpit-urgent-list" class="drift-list cockpit-urgent-list hidden"></ul>
+            <details id="cockpit-notes-drawer" class="cockpit-notes hidden">
+                <summary>ℹ️ 次要參考與配比追蹤（<span id="cockpit-notes-count">0</span> 項）▾</summary>
+                <ul id="cockpit-notes-list" class="drift-list"></ul>
+            </details>
+        </section>
 
         <!-- Loading 畫面 -->
         <div id="loading-box" class="panel loading-box">
@@ -134,51 +141,73 @@
             </section>
 
             <!-- 區塊二：引擎 ① 美台 SC×0.80 ＋ 引擎 ④ SV25_db15 下行煞車 -->
-            <section class="grid-3">
-                <article class="panel engine-card" id="card-sc-us"></article>
-                <article class="panel engine-card" id="card-sc-tw"></article>
-                <article class="panel engine-card sv-card" id="card-sv25"></article>
-            </section>
-
-            <!-- 區塊三：引擎 ③ 週五原版 Macro CTA -->
-            <section class="panel section-block">
-                <div class="panel-header">
-                    <div class="panel-title-group">
-                        <h2>🧭 引擎 ③：週五黃金組合 Macro CTA（美債25%上限 + 週五 VIX10&gt;22 加碼 ×1.75）</h2>
-                        <span id="cta-rule-sub" class="panel-sub">--</span>
+            <details id="drawer-sc-sv" class="panel section-drawer">
+                <summary class="drawer-summary">
+                    <div class="drawer-summary-left">
+                        <span class="drawer-title">📊 引擎 ① &amp; ④：美台大盤 SC×0.80 ＋ SV25 下行煞車明細</span>
+                        <span id="pill-sc-sv" class="badge neutral font-mono">--</span>
                     </div>
-                    <span id="cta-gross-tag" class="mono-tag">--</span>
+                    <span class="drawer-chevron font-mono">展開明細 ▾</span>
+                </summary>
+                <div class="drawer-inner">
+                    <section class="grid-3">
+                        <article class="panel engine-card" id="card-sc-us"></article>
+                        <article class="panel engine-card" id="card-sc-tw"></article>
+                        <article class="panel engine-card sv-card" id="card-sv25"></article>
+                    </section>
                 </div>
-                <div id="cta-grid" class="grid-3 inner-grid"></div>
-            </section>
+            </details>
+
+            <!-- 區塊三：引擎 ③ 週五黃金組合 Macro CTA -->
+            <details id="drawer-cta" class="panel section-drawer">
+                <summary class="drawer-summary">
+                    <div class="drawer-summary-left">
+                        <span class="drawer-title">🧭 引擎 ③：週五黃金組合 Macro CTA（1OZ / 10Y / MCL）</span>
+                        <span id="cta-gross-tag" class="mono-tag">--</span>
+                    </div>
+                    <span class="drawer-chevron font-mono">展開明細 ▾</span>
+                </summary>
+                <div class="drawer-inner">
+                    <span id="cta-rule-sub" class="panel-sub drawer-sub">--</span>
+                    <div id="cta-grid" class="grid-3 inner-grid"></div>
+                </div>
+            </details>
 
             <!-- 區塊三之二：選配衛星 5% IBIT 趨勢過濾 -->
-            <section class="panel section-block" id="ibit-satellite-section">
-                <div class="panel-header">
-                    <div class="panel-title-group">
-                        <h2>🛰️ 選配衛星：5% IBIT 趨勢過濾（BTC-USD &gt; 50MA｜永不補血・&gt;8% 單向收割）</h2>
-                        <span id="ibit-rule-sub" class="panel-sub">獨立隔離於核心保證金之外（現貨 IBIT 嚴禁槓桿・跌破轉 USD 短債・低於 5% 永不補血）</span>
+            <details id="drawer-ibit" class="panel section-drawer">
+                <summary class="drawer-summary">
+                    <div class="drawer-summary-left">
+                        <span class="drawer-title">🛰️ 選配衛星：5% IBIT 趨勢過濾（BTC-USD &gt; 50MA｜永不補血）</span>
+                        <span id="ibit-status-tag" class="mono-tag">--</span>
                     </div>
-                    <span id="ibit-status-tag" class="mono-tag">--</span>
+                    <span class="drawer-chevron font-mono">展開明細 ▾</span>
+                </summary>
+                <div class="drawer-inner" id="ibit-satellite-section">
+                    <span id="ibit-rule-sub" class="panel-sub drawer-sub">獨立隔離於核心保證金之外（現貨 IBIT 嚴禁槓桿・跌破轉 USD 短債・低於 5% 永不補血）</span>
+                    <div id="ibit-satellite-body"></div>
                 </div>
-                <div id="ibit-satellite-body"></div>
-            </section>
+            </details>
 
             <!-- 區塊四：引擎 ② 美台主動選股換股器 -->
-            <section class="panel section-block">
-                <div class="panel-header">
-                    <div class="panel-title-group">
-                        <h2>🎯 引擎 ②：主動選股換股器（U9 RankTilt 13%→7% ＋ U7 Option A 市況切換）</h2>
-                        <span class="panel-sub">美 Nasdaq-100 EV/Sales（正常50/50｜QQQ&lt;200MA且VIX10&gt;22 切動能70/30）｜台前50大非金融（正常P/E｜破220MA切P/B）｜依排名 13%→7% 傾斜權重 (±3%免動帶)</span>
+            <details id="drawer-screener" class="panel section-drawer">
+                <summary class="drawer-summary">
+                    <div class="drawer-summary-left">
+                        <span class="drawer-title">🎯 引擎 ②：主動選股換股器（美 Nasdaq-100 月調 · 台 Top50 季調）</span>
+                        <span id="pill-screener" class="badge neutral font-mono">--</span>
                     </div>
-                    <div class="tab-switch">
-                        <button type="button" class="tab-btn active" data-tab="us">🇺🇸 美股 Nasdaq-100（月底）</button>
-                        <button type="button" class="tab-btn" data-tab="tw">🇹🇼 台股 Top50 非金融（季末）</button>
+                    <span class="drawer-chevron font-mono">展開明細 ▾</span>
+                </summary>
+                <div class="drawer-inner">
+                    <div class="drawer-screener-head">
+                        <span class="panel-sub">U9 RankTilt 13%→7% (±3%免動帶)｜美 EV/Sales (恐慌切動能70/30)｜台 P/E (破220MA切P/B)</span>
+                        <div class="tab-switch">
+                            <button type="button" class="tab-btn active" data-tab="us">🇺🇸 美股 Nasdaq-100（月底）</button>
+                            <button type="button" class="tab-btn" data-tab="tw">🇹🇼 台股 Top50 非金融（季末）</button>
+                        </div>
                     </div>
+                    <div id="screener-body"></div>
                 </div>
-
-                <div id="screener-body"></div>
-            </section>
+            </details>
 
             <!-- 區塊四之二：體制哨兵＋週期自動體檢報告（預設折疊，亮燈時顯眼標註） -->
             <details id="health-drawer" class="panel health-drawer">
@@ -193,16 +222,18 @@
             </details>
 
             <!-- 區塊五：五大期貨轉倉日曆雷達 -->
-            <section class="panel section-block">
-                <div class="panel-header">
-                    <div class="panel-title-group">
-                        <h2>📆 五大期貨轉倉日曆雷達</h2>
-                        <span class="panel-sub">TMF / MNQ / 1OZ / MCL / 10Y 到期與現金結算／轉倉倒數</span>
+            <details id="drawer-rollover" class="panel section-drawer">
+                <summary class="drawer-summary">
+                    <div class="drawer-summary-left">
+                        <span class="drawer-title">📆 五大期貨轉倉日曆雷達（TMF / MNQ / 1OZ / MCL / 10Y）</span>
+                        <span id="pill-rollover" class="badge neutral font-mono">--</span>
                     </div>
-                    <span class="mono-tag">5-CONTRACT RADAR</span>
+                    <span class="drawer-chevron font-mono">展開明細 ▾</span>
+                </summary>
+                <div class="drawer-inner">
+                    <div id="rollover-grid" class="rollover-grid"></div>
                 </div>
-                <div id="rollover-grid" class="rollover-grid"></div>
-            </section>
+            </details>
         </main>
     </div>
 
@@ -236,6 +267,6 @@
         </div>
     </div>
 
-    <script src="/static/script.js?v=19"></script>
+    <script src="/static/script.js?v=20"></script>
 </body>
 </html>
