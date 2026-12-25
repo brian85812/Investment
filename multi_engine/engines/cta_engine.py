@@ -148,6 +148,20 @@ def is_us_market_holiday(d: date) -> bool:
     return d in holidays
 
 
+def is_us_early_close_day(d: date) -> bool:
+    """Return True for NYSE 13:00 ET early-close sessions (Day after Thanksgiving, Dec 24, Jul 3)."""
+    if d.weekday() >= 5 or is_us_market_holiday(d):
+        return False
+    tg = _nth_weekday_of_month(d.year, 11, 3, 4)
+    if d == tg + timedelta(days=1):
+        return True
+    if d.month == 12 and d.day == 24:
+        return True
+    if d.month == 7 and d.day == 3 and date(d.year, 7, 4).weekday() < 5:
+        return True
+    return False
+
+
 def drop_incomplete_session_bars(
     obj: pd.Series | pd.DataFrame,
     market: str = "US",
@@ -158,7 +172,7 @@ def drop_incomplete_session_bars(
         return obj
     if market.upper() == "US":
         tz = ZoneInfo("America/New_York")
-        cutoff = (16, 15)
+        cutoff = None
     else:
         tz = ZoneInfo("Asia/Taipei")
         cutoff = (13, 45)
@@ -171,6 +185,8 @@ def drop_incomplete_session_bars(
 
     idx_dates = pd.DatetimeIndex(obj.index).date
     today_loc = now_loc.date()
+    if market.upper() == "US":
+        cutoff = (13, 15) if is_us_early_close_day(today_loc) else (16, 15)
     if now_loc.weekday() < 5 and (now_loc.hour, now_loc.minute) < cutoff:
         keep_mask = idx_dates < today_loc
     else:
@@ -287,7 +303,28 @@ def _fetch_yahoo_direct(ticker: str, days: int = 800) -> Optional[pd.Series]:
             payload = json.loads(resp.read().decode("utf-8"))
         res = payload["chart"]["result"][0]
         ts = res["timestamp"]
-        adj = res["indicators"]["adjclose"][0]["adjclose"]
+        adj = list(res["indicators"]["adjclose"][0]["adjclose"])
+        meta = res.get("meta") or {}
+        if len(ts) > 0 and len(adj) > 0 and (adj[-1] is None or not np.isfinite(float(adj[-1]))):
+            rmp = meta.get("regularMarketPrice")
+            rmt = meta.get("regularMarketTime")
+            reg_end = ((meta.get("currentTradingPeriod") or {}).get("regular") or {}).get("end")
+            if (
+                rmp is not None
+                and np.isfinite(float(rmp))
+                and float(rmp) > 0
+                and rmt is not None
+                and reg_end is not None
+                and time.time() >= float(reg_end) + 300
+            ):
+                try:
+                    ex_tz = ZoneInfo(meta.get("exchangeTimezoneName") or "America/New_York")
+                except Exception:
+                    ex_tz = ZoneInfo("UTC")
+                bar_d = datetime.fromtimestamp(float(ts[-1]), tz=ex_tz).date()
+                rmt_d = datetime.fromtimestamp(float(rmt), tz=ex_tz).date()
+                if bar_d == rmt_d:
+                    adj[-1] = float(rmp)
         idx = pd.to_datetime(ts, unit="s", utc=True).tz_convert("America/New_York").tz_localize(None).normalize()
         ser = pd.Series(adj, index=idx, dtype=float).dropna()
         return ser[~ser.index.duplicated(keep="last")].sort_index()
@@ -313,12 +350,16 @@ def fetch_cta_etf_prices(cache_ttl_sec: int = 3600 * 4) -> Dict[str, pd.Series]:
     tickers = [s["signal_ticker"] for s in CTA_SPECS]
     out: Dict[str, pd.Series] = {}
 
+    trailing_nan_tickers = set()
     try:
         df = yf.download(tickers, period="3y", auto_adjust=True, progress=False)
         close_df = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]]
         for tk in tickers:
             if tk in close_df.columns:
-                ser = close_df[tk].dropna().sort_index().astype(float)
+                raw_tk = close_df[tk].sort_index()
+                if len(raw_tk) > 0 and pd.isna(raw_tk.iloc[-1]):
+                    trailing_nan_tickers.add(tk)
+                ser = raw_tk.dropna().astype(float)
                 if hasattr(ser.index, "tz") and ser.index.tz is not None:
                     ser.index = ser.index.tz_localize(None)
                 ser = drop_incomplete_session_bars(ser, market="US")
@@ -328,12 +369,13 @@ def fetch_cta_etf_prices(cache_ttl_sec: int = 3600 * 4) -> Dict[str, pd.Series]:
         pass
 
     for tk in tickers:
-        if tk not in out:
+        if tk not in out or tk in trailing_nan_tickers:
             ser = _fetch_yahoo_direct(tk, days=900)
             if ser is not None:
                 ser = drop_incomplete_session_bars(ser, market="US")
             if ser is not None and len(ser) >= 220:
-                out[tk] = ser
+                if tk not in out or ser.index[-1] > out[tk].index[-1]:
+                    out[tk] = ser
 
     # Graceful offline fallback to research cache if Yahoo is completely unreachable
     if len(out) < len(tickers) and RESEARCH_CTA_PKL.exists():

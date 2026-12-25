@@ -2,14 +2,11 @@ name: Update Multi-Engine Dashboard (v2026.12-U10)
 
 on:
   schedule:
-    # 美股正常收盤後 +7/+17/+25 分鐘；紐約時區自動處理夏令／冬令。
-    - cron: '7,17,25 16 * * 1-5'
+    # 美股收盤後 16:20 ET (含 13:00 ET 提前收盤日；紐約時區自動處理夏令／冬令)
+    - cron: '20 16 * * 1-5'
       timezone: 'America/New_York'
-    # 涵蓋 13:00 ET 提前收盤：+17 分鐘補抓。
-    - cron: '17 13 * * 1-5'
-      timezone: 'America/New_York'
-    # 台股 13:30 收盤後 +7/+17/+25 分鐘。
-    - cron: '37,47,55 13 * * 1-5'
+    # 台股 13:30 收盤後 +15 分鐘
+    - cron: '45 13 * * 1-5'
       timezone: 'Asia/Taipei'
     # 每月 1 日 00:00 UTC 自動續命排程 (防範 GitHub Actions 60 天無 commit 休眠)
     - cron: '0 0 1 * *'
@@ -17,6 +14,16 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      session:
+        description: 'Telegram 推播場次（all / us / tw）'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - us
+          - tw
 
 permissions:
   contents: read
@@ -140,7 +147,7 @@ jobs:
           path: './multi_engine/dist'
 
       - name: 還原前次多引擎推播去重狀態
-        if: success()
+        if: success() && github.event_name != 'push'
         uses: actions/cache/restore@v6
         with:
           path: multi_engine/dist/notify_state.json
@@ -149,15 +156,28 @@ jobs:
             me-tg-notify-dedup-
 
       - name: 部署成功後發送多引擎 Telegram 戰情推播
-        if: success()
+        if: success() && github.event_name != 'push'
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          DISPATCH_SESSION: ${{ github.event.inputs.session || 'all' }}
         run: |
-          python3 multi_engine/build_static.py --notify-only
+          if [ "$EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" = "20 16 * * 1-5" ]; then
+            NOTIFY_SESSION="us"
+          elif [ "$EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" = "45 13 * * 1-5" ]; then
+            NOTIFY_SESSION="tw"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            NOTIFY_SESSION="$DISPATCH_SESSION"
+          else
+            NOTIFY_SESSION="all"
+          fi
+          echo "Sending Telegram digest for session=${NOTIFY_SESSION} (event=${EVENT_NAME}, schedule=${EVENT_SCHEDULE})"
+          python3 multi_engine/build_static.py --notify-only --session "$NOTIFY_SESSION"
 
       - name: 保存已送達之推播去重狀態
-        if: success()
+        if: success() && github.event_name != 'push'
         uses: actions/cache/save@v6
         with:
           path: multi_engine/dist/notify_state.json

@@ -137,14 +137,49 @@ def fetch_yahoo_direct(ticker):
         
         raw_close = np.asarray(quote['close'], dtype='float64')
         adj_arr = np.asarray(adj_close if adj_close is not None else quote['close'], dtype='float64')
+        open_arr = np.asarray(quote['open'], dtype='float64')
+        high_arr = np.asarray(quote['high'], dtype='float64')
+        low_arr = np.asarray(quote['low'], dtype='float64')
+        vol_arr = np.asarray(quote['volume'], dtype='float64')
+
+        meta = result.get('meta') or {}
+        if len(raw_close) > 0 and len(timestamps) > 0 and (np.isnan(raw_close[-1]) or np.isnan(adj_arr[-1])):
+            rmp = meta.get('regularMarketPrice')
+            rmt = meta.get('regularMarketTime')
+            reg_end = ((meta.get('currentTradingPeriod') or {}).get('regular') or {}).get('end')
+            if (
+                rmp is not None
+                and np.isfinite(float(rmp))
+                and float(rmp) > 0
+                and rmt is not None
+                and reg_end is not None
+                and time.time() >= float(reg_end) + 300
+            ):
+                try:
+                    ex_tz = ZoneInfo(meta.get('exchangeTimezoneName') or 'America/New_York')
+                except Exception:
+                    ex_tz = ZoneInfo('UTC')
+                bar_d = datetime.fromtimestamp(float(timestamps[-1]), tz=ex_tz).date()
+                rmt_d = datetime.fromtimestamp(float(rmt), tz=ex_tz).date()
+                if bar_d == rmt_d:
+                    rmp_f = float(rmp)
+                    raw_close[-1] = rmp_f
+                    adj_arr[-1] = rmp_f
+                    if np.isnan(open_arr[-1]):
+                        open_arr[-1] = rmp_f
+                    if np.isnan(high_arr[-1]):
+                        high_arr[-1] = rmp_f
+                    if np.isnan(low_arr[-1]):
+                        low_arr[-1] = rmp_f
+                    print(f"🔧 [Layer 2] 半日/收盤 Close=NaN 已由 regularMarketPrice 補回: {ticker} {bar_d} = {rmp_f:.2f}")
+
         with np.errstate(divide='ignore', invalid='ignore'):
             valid_mask = (raw_close > 0) & (~np.isnan(raw_close)) & (~np.isnan(adj_arr))
             factor = np.where(valid_mask, adj_arr / raw_close, 1.0)
 
-        open_arr = np.asarray(quote['open'], dtype='float64') * factor
-        high_arr = np.asarray(quote['high'], dtype='float64') * factor
-        low_arr = np.asarray(quote['low'], dtype='float64') * factor
-        vol_arr = np.asarray(quote['volume'], dtype='float64')
+        open_arr = open_arr * factor
+        high_arr = high_arr * factor
+        low_arr = low_arr * factor
 
         df = pd.DataFrame({
             'Open': open_arr,
