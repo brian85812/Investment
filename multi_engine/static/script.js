@@ -1134,7 +1134,7 @@
             const curQty = Math.round(Number(state[ctaMap[sym]]) || 0);
             const wPctStr = (Number(leg.active_total_weight) * 100).toFixed(1);
             const boostScale = Number(leg.vix_boost_scale || 1.0);
-            const boostNote = boostScale > 1.01 ? ` [⚡VIX>${PAYLOAD.cta?.vix_boost_thr || 22} ×${boostScale.toFixed(2)}]` : "";
+            const boostNote = boostScale > 1.01 ? ` [⚡VIX>${PAYLOAD.cta?.vix_boost_thr || 20} ×${boostScale.toFixed(2)}]` : "";
             const capNote = Number(leg.max_w) >= 0.24 ? "｜債25%上限" : "";
             const engineLabel = leg.direction_invert
                 ? `CTA ${wPctStr}%${boostNote}${capNote} (⚠️殖利率反向：債多=空10Y)`

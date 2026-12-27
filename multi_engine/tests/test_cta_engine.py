@@ -119,13 +119,19 @@ class TestCtaEngine(unittest.TestCase):
         self.assertAlmostEqual(float(df_vb2.loc[pd.Timestamp("2026-12-11"), "eod_boost"]), 1.00, places=4)
         self.assertAlmostEqual(float(df_vb2.loc[pd.Timestamp("2026-12-16"), "eod_boost"]), 1.00, places=4)
 
-        # compute_cta_dashboard end-to-end with high Friday VIX vs calm Friday VIX
+        # compute_cta_dashboard end-to-end with high Friday VIX, mid VIX (21 > 20 default), vs calm Friday VIX
         px_map = {"GLD": px_lowvol, "IEF": px_lowvol, "USO": px_lowvol}
         vix_high = pd.Series(28.0, index=dates)
+        vix_mid = pd.Series(21.0, index=dates)
         vix_calm = pd.Series(16.0, index=dates)
         dash_hi = compute_cta_dashboard(prices_map=px_map, vix_series=vix_high)
+        dash_mid = compute_cta_dashboard(prices_map=px_map, vix_series=vix_mid)
         dash_lo = compute_cta_dashboard(prices_map=px_map, vix_series=vix_calm)
+        self.assertEqual(dash_hi["vix_boost_thr"], 20.0)
+        self.assertEqual(dash_mid["vix_boost_thr"], 20.0)
+        self.assertEqual(dash_lo["vix_boost_thr"], 20.0)
         self.assertTrue(dash_hi["vix_boost_active"])
+        self.assertTrue(dash_mid["vix_boost_active"])
         self.assertFalse(dash_lo["vix_boost_active"])
         self.assertIn("vix_boost_last_change", dash_hi)
         self.assertIn("vix_boost_last_change", dash_lo)

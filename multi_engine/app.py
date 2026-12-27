@@ -275,7 +275,7 @@ def compute_full_dashboard(refresh_live: bool = True) -> dict:
             "cta_vol_tgt": 0.03,
             "cta_max_w": 0.15,
             "cta_ief_max_w": 0.25,
-            "cta_vix_boost_thr": 22.0,
+            "cta_vix_boost_thr": 20.0,
             "cta_vix_boost_mult": 1.75,
             "cta_deadband": 0.05,
             "ibit_satellite_target": 0.05,

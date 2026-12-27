@@ -251,7 +251,7 @@ def evaluate_periodic_calendar(dashboard_payload: Optional[dict], as_of_date: da
         reminders.append({
             "tier": "weekly",
             "urgent": True,
-            "text": "🧭 週五黃金 CTA3 (含VIX>22×1.75) 觸發調倉（請看儀表盤 1OZ / 10Y / MCL 目標口數）",
+            "text": "🧭 週五黃金 CTA3 (含VIX>20×1.75) 觸發調倉（請看儀表盤 1OZ / 10Y / MCL 目標口數）",
         })
 
     # 2b. Weekly Friday IBIT 5% Satellite (BTC > 50MA)

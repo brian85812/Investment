@@ -6,7 +6,7 @@ v2026.12-U8 Golden Combo parity with `research/val_universe_audit_20261214`:
   (signal == 0 flattens immediately), evaluated every Friday / last trading day of ISO week
 - Per-asset total-portfolio caps: GLD/USO ±15% (±25% US pool), IEF ±25% (±41.7% US pool)
   to eliminate 20Y low-vol Treasury risk-parity cap starvation
-- Weekly Friday VIX 10MA > 22 panic multiplier (×1.75, locked Friday close -> next Mon exec)
+- Weekly Friday VIX 10MA > 20 panic multiplier (×1.75, locked Friday close -> next Mon exec)
 """
 
 from __future__ import annotations
@@ -453,7 +453,7 @@ def _load_or_fetch_vix_series(cache_ttl_sec: int = 3600 * 4) -> Optional[pd.Seri
 def compute_weekly_vix_boost_series(
     dates: pd.DatetimeIndex,
     vix_series: Optional[pd.Series],
-    thr: float = 22.0,
+    thr: float = 20.0,
     mult: float = 1.75,
 ) -> pd.DataFrame:
     """Compute Friday-locked CTA panic multiplier (VIX 10MA > thr -> mult, else 1.0)."""
@@ -533,7 +533,7 @@ def compute_cta_dashboard(
     max_w: float = 0.15,
     deadband: float = 0.05,
     vix_series: Optional[pd.Series] = None,
-    vix_boost_thr: float = 22.0,
+    vix_boost_thr: float = 20.0,
     vix_boost_mult: float = 1.75,
     tnx_yield_pct: Optional[float] = None,
 ) -> dict:
