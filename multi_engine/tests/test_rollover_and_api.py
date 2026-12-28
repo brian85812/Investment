@@ -379,6 +379,18 @@ class TestRolloverAndSummary(unittest.TestCase):
         kept_post = drop_incomplete_session_bars(ser, market="US", now_dt=datetime(2026, 12, 24, 13, 20, tzinfo=et))
         self.assertEqual(list(kept_post.index.strftime("%Y-%m-%d")), ["2026-12-23", "2026-12-24"])
 
+    def test_rollover_ibkr_month_labels(self):
+        cards = compute_all_rollovers(today_tw=date(2026, 12, 28), today_us=date(2026, 12, 28))
+        by_sym = {c["symbol"]: c for c in cards}
+        self.assertEqual(by_sym["1OZ"]["ibkr_front"], "1OZ DEC26")
+        self.assertEqual(by_sym["1OZ"]["ibkr_next"], "1OZ FEB27")
+        self.assertEqual(by_sym["1OZ"]["ibkr_pair"], "1OZ DEC26 ➔ 1OZ FEB27")
+        self.assertEqual(by_sym["1OZ"]["contract_pair"], "1OZZ6 ➔ 1OZG7")
+        self.assertEqual(by_sym["MNQ / NQ"]["ibkr_pair"], "MNQ MAR27 ➔ MNQ JUN27")
+        self.assertEqual(by_sym["MCL"]["ibkr_pair"], "MCL FEB27 ➔ MCL MAR27")
+        self.assertEqual(by_sym["10Y"]["ibkr_pair"], "10Y DEC26 ➔ 10Y JAN27")
+        self.assertEqual(by_sym["TMF / TX"]["ibkr_pair"], "202701 (1月) ➔ 202702 (2月)")
+
 
 if __name__ == "__main__":
     unittest.main()

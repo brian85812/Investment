@@ -13,6 +13,10 @@ MONTH_CODES = {
     1: "F", 2: "G", 3: "H", 4: "J", 5: "K", 6: "M",
     7: "N", 8: "Q", 9: "U", 10: "V", 11: "X", 12: "Z",
 }
+MONTH_ABBR = {
+    1: "JAN", 2: "FEB", 3: "MAR", 4: "APR", 5: "MAY", 6: "JUN",
+    7: "JUL", 8: "AUG", 9: "SEP", 10: "OCT", 11: "NOV", 12: "DEC",
+}
 QUARTER_MONTHS = (3, 6, 9, 12)
 MGC_EVEN_MONTHS = (2, 4, 6, 8, 10, 12)
 
@@ -72,6 +76,10 @@ def _format_code(prefix: str, year: int, month: int) -> str:
     return f"{prefix}{MONTH_CODES[month]}{str(year)[-1]}"
 
 
+def _format_ibkr(prefix: str, year: int, month: int) -> str:
+    return f"{prefix} {MONTH_ABBR[month]}{str(year)[-2:]}"
+
+
 def _classify_phase(days_left: int, watch_days: int, roll_days: int) -> tuple[str, str, str]:
     if days_left <= 1:
         return "deadline", "bear", f"🚨 倒數 {days_left} 天！立即轉倉"
@@ -100,12 +108,17 @@ def compute_all_rollovers(today_tw: date | None = None, today_us: date | None = 
     ny, nm = (tw_y + 1, 1) if tw_m == 12 else (tw_y, tw_m + 1)
     tw_left = (tw_exp - today_tw).days
     phase, cls, badge = _classify_phase(tw_left, watch_days=8, roll_days=5)
+    tw_front_ibkr = f"{tw_y}{tw_m:02d} ({tw_m}月)"
+    tw_next_ibkr = f"{ny}{nm:02d} ({nm}月)"
     cards.append({
         "symbol": "TMF / TX",
         "name": "微台指 / 台指期",
         "market": "TW",
         "asof_date": today_tw.strftime("%Y-%m-%d"),
         "contract_pair": f"{tw_y}{tw_m:02d} ➔ {ny}{nm:02d}",
+        "ibkr_front": tw_front_ibkr,
+        "ibkr_next": tw_next_ibkr,
+        "ibkr_pair": f"{tw_front_ibkr} ➔ {tw_next_ibkr}",
         "deadline_label": "最後結算日 (13:30 收盤)",
         "deadline_date": tw_exp.strftime("%Y-%m-%d"),
         "days_left": tw_left,
@@ -125,12 +138,17 @@ def compute_all_rollovers(today_tw: date | None = None, today_us: date | None = 
     nq_ny, nq_nm = _next_ym(us_qy, us_qm, QUARTER_MONTHS)
     nq_left = (nq_exp - today_us).days
     phase, cls, badge = _classify_phase(nq_left, watch_days=14, roll_days=8)
+    mnq_front_ibkr = _format_ibkr("MNQ", us_qy, us_qm)
+    mnq_next_ibkr = _format_ibkr("MNQ", nq_ny, nq_nm)
     cards.append({
         "symbol": "MNQ / NQ",
         "name": "微那指 / 那指期",
         "market": "US",
         "asof_date": today_us.strftime("%Y-%m-%d"),
         "contract_pair": f"{_format_code('MNQ', us_qy, us_qm)} ➔ {_format_code('MNQ', nq_ny, nq_nm)}",
+        "ibkr_front": mnq_front_ibkr,
+        "ibkr_next": mnq_next_ibkr,
+        "ibkr_pair": f"{mnq_front_ibkr} ➔ {mnq_next_ibkr}",
         "deadline_label": "結算日 (09:30 ET 開盤)",
         "deadline_date": nq_exp.strftime("%Y-%m-%d"),
         "days_left": nq_left,
@@ -150,12 +168,17 @@ def compute_all_rollovers(today_tw: date | None = None, today_us: date | None = 
     g1oz_ny, g1oz_nm = _next_ym(g1oz_y, g1oz_m, MGC_EVEN_MONTHS)
     g1oz_left = (g1oz_exp - today_us).days
     phase, cls, badge = _classify_phase(g1oz_left, watch_days=12, roll_days=7)
+    g1oz_front_ibkr = _format_ibkr("1OZ", g1oz_y, g1oz_m)
+    g1oz_next_ibkr = _format_ibkr("1OZ", g1oz_ny, g1oz_nm)
     cards.append({
         "symbol": "1OZ",
         "name": "1盎司微黃金期貨",
         "market": "US",
         "asof_date": today_us.strftime("%Y-%m-%d"),
         "contract_pair": f"{_format_code('1OZ', g1oz_y, g1oz_m)} ➔ {_format_code('1OZ', g1oz_ny, g1oz_nm)}",
+        "ibkr_front": g1oz_front_ibkr,
+        "ibkr_next": g1oz_next_ibkr,
+        "ibkr_pair": f"{g1oz_front_ibkr} ➔ {g1oz_next_ibkr}",
         "deadline_label": "最後交易日 (現金結算)",
         "deadline_date": g1oz_exp.strftime("%Y-%m-%d"),
         "days_left": g1oz_left,
@@ -179,12 +202,17 @@ def compute_all_rollovers(today_tw: date | None = None, today_us: date | None = 
     mcl_ny, mcl_nm = (mcl_y + 1, 1) if mcl_m == 12 else (mcl_y, mcl_m + 1)
     mcl_left = (mcl_exp - today_us).days
     phase, cls, badge = _classify_phase(mcl_left, watch_days=10, roll_days=5)
+    mcl_front_ibkr = _format_ibkr("MCL", mcl_y, mcl_m)
+    mcl_next_ibkr = _format_ibkr("MCL", mcl_ny, mcl_nm)
     cards.append({
         "symbol": "MCL",
         "name": "微輕原油期貨",
         "market": "US",
         "asof_date": today_us.strftime("%Y-%m-%d"),
         "contract_pair": f"{_format_code('MCL', mcl_y, mcl_m)} ➔ {_format_code('MCL', mcl_ny, mcl_nm)}",
+        "ibkr_front": mcl_front_ibkr,
+        "ibkr_next": mcl_next_ibkr,
+        "ibkr_pair": f"{mcl_front_ibkr} ➔ {mcl_next_ibkr}",
         "deadline_label": "最後交易日 (每月)",
         "deadline_date": mcl_exp.strftime("%Y-%m-%d"),
         "days_left": mcl_left,
@@ -204,12 +232,17 @@ def compute_all_rollovers(today_tw: date | None = None, today_us: date | None = 
     y10_ny, y10_nm = (y10_y + 1, 1) if y10_m == 12 else (y10_y, y10_m + 1)
     y10_left = (y10_exp - today_us).days
     phase, cls, badge = _classify_phase(y10_left, watch_days=7, roll_days=4)
+    y10_front_ibkr = _format_ibkr("10Y", y10_y, y10_m)
+    y10_next_ibkr = _format_ibkr("10Y", y10_ny, y10_nm)
     cards.append({
         "symbol": "10Y",
         "name": "微10年美債殖利率期貨",
         "market": "US",
         "asof_date": today_us.strftime("%Y-%m-%d"),
         "contract_pair": f"{_format_code('10Y', y10_y, y10_m)} ➔ {_format_code('10Y', y10_ny, y10_nm)}",
+        "ibkr_front": y10_front_ibkr,
+        "ibkr_next": y10_next_ibkr,
+        "ibkr_pair": f"{y10_front_ibkr} ➔ {y10_next_ibkr}",
         "deadline_label": "最後交易日 (每月現金結算)",
         "deadline_date": y10_exp.strftime("%Y-%m-%d"),
         "days_left": y10_left,

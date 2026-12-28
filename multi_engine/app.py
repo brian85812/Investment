@@ -217,7 +217,8 @@ def compute_full_dashboard(refresh_live: bool = True) -> dict:
         action_items.append(f"台股主動季調窗{tw_tag} (餘 {tw_screen['days_to_rebalance']} 天)")
     for rv in rollovers:
         if rv.get("phase") in ("go", "deadline"):
-            action_items.append(f"{rv['symbol']} {rv['badge']}")
+            pair_lbl = rv.get("ibkr_pair") or rv.get("contract_pair") or ""
+            action_items.append(f"{rv['symbol']} {rv['badge']}" + (f"（{pair_lbl}）" if pair_lbl else ""))
 
     degraded_warnings = []
     if semivol_data.get("degraded_fallback"):

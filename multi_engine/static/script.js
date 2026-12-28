@@ -3175,10 +3175,14 @@
             urgentItems.push({ cls: "warn", html: `🇹🇼 <b>[台股季末換股窗]</b> 餘 ${PAYLOAD.screener.tw.days_to_rebalance} 天` });
         }
         (PAYLOAD.rollovers || []).forEach((rv) => {
+            const pairLbl = rv.ibkr_pair || rv.contract_pair || "";
+            const hint = (rv.ibkr_front && rv.ibkr_next)
+                ? `（僅持有 ${escapeHtml(rv.ibkr_front)} 需轉倉；已持有 ${escapeHtml(rv.ibkr_next)} 可忽略）`
+                : "";
             if (rv.phase === "deadline") {
-                urgentItems.push({ cls: "danger", html: `🚨 <b>[${escapeHtml(rv.symbol)} 結算逼近]</b> ${escapeHtml(rv.badge)}（${escapeHtml(rv.contract_pair)}）` });
+                urgentItems.push({ cls: "danger", html: `🚨 <b>[${escapeHtml(rv.symbol)} 結算逼近]</b> ${escapeHtml(rv.badge)}｜${escapeHtml(pairLbl)}${hint}` });
             } else if (rv.phase === "go") {
-                noteItems.push({ cls: "info", html: `📆 <b>[${escapeHtml(rv.symbol)} 轉倉觀察窗]</b> ${escapeHtml(rv.badge)}（確認持倉若已在遠月可忽略）` });
+                noteItems.push({ cls: "info", html: `📆 <b>[${escapeHtml(rv.symbol)} 轉倉觀察窗]</b> ${escapeHtml(rv.badge)}｜${escapeHtml(pairLbl)}${hint}` });
             }
         });
         if (PAYLOAD.health_report?.has_red) {
@@ -3365,17 +3369,23 @@
 
     function renderRolloverRadar(list) {
         const items = list || [];
-        document.getElementById("rollover-grid").innerHTML = items.map((rv) => `
+        document.getElementById("rollover-grid").innerHTML = items.map((rv) => {
+            const mainPair = rv.ibkr_pair || rv.contract_pair;
+            const showCme = Boolean(rv.ibkr_pair && rv.ibkr_pair !== rv.contract_pair && rv.market === "US");
+            const showCheck = (rv.phase === "go" || rv.phase === "deadline") && rv.ibkr_front && rv.ibkr_next;
+            return `
             <div class="roll-card">
                 <div class="roll-top">
                     <span class="roll-sym font-mono">${escapeHtml(rv.symbol)}</span>
                     <span class="badge ${escapeHtml(rv.status_class)}">${escapeHtml(rv.badge)}</span>
                 </div>
-                <div class="roll-pair font-mono">${escapeHtml(rv.contract_pair)}</div>
+                <div class="roll-pair font-mono">${escapeHtml(mainPair)}</div>
+                ${showCme ? `<div class="roll-cme font-mono" style="font-size:0.7rem;color:var(--text-dim);margin-top:-2px;margin-bottom:4px">CME 代碼：${escapeHtml(rv.contract_pair)}</div>` : ""}
                 <div class="roll-date font-mono">${escapeHtml(rv.deadline_label)}：<b>${escapeHtml(rv.deadline_date)}</b></div>
+                ${showCheck ? `<div class="roll-check font-mono" style="font-size:0.72rem;color:var(--warning);margin-bottom:4px">僅持有 <b>${escapeHtml(rv.ibkr_front)}</b> 才需轉倉；已持有 <b>${escapeHtml(rv.ibkr_next)}</b> 免動</div>` : ""}
                 <div class="roll-note">${escapeHtml(rv.note)}</div>
-            </div>
-        `).join("");
+            </div>`;
+        }).join("");
         const rvPill = document.getElementById("pill-rollover");
         if (rvPill) {
             const dead = items.filter((x) => x.phase === "deadline");

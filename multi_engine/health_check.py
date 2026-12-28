@@ -294,7 +294,7 @@ def evaluate_periodic_calendar(dashboard_payload: Optional[dict], as_of_date: da
             reminders.append({
                 "tier": "rollover",
                 "urgent": rv.get("phase") == "deadline",
-                "text": f"📆 {rv.get('symbol')} {rv.get('badge')}（{rv.get('contract_pair')}，截止 {rv.get('deadline_date')}）",
+                "text": f"📆 {rv.get('symbol')} {rv.get('badge')}（{rv.get('ibkr_pair') or rv.get('contract_pair')}，截止 {rv.get('deadline_date')}）",
             })
 
     # 6. Semi-Annual (Jan / Jul 1..7) & Annual (Jan 1..7)
