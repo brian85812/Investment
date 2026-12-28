@@ -382,14 +382,26 @@ class TestRolloverAndSummary(unittest.TestCase):
     def test_rollover_ibkr_month_labels(self):
         cards = compute_all_rollovers(today_tw=date(2026, 12, 28), today_us=date(2026, 12, 28))
         by_sym = {c["symbol"]: c for c in cards}
-        self.assertEqual(by_sym["1OZ"]["ibkr_front"], "1OZ DEC26")
-        self.assertEqual(by_sym["1OZ"]["ibkr_next"], "1OZ FEB27")
-        self.assertEqual(by_sym["1OZ"]["ibkr_pair"], "1OZ DEC26 ➔ 1OZ FEB27")
-        self.assertEqual(by_sym["1OZ"]["contract_pair"], "1OZZ6 ➔ 1OZG7")
+        self.assertEqual(by_sym["1OZ"]["ibkr_front"], "1OZ FEB27")
+        self.assertEqual(by_sym["1OZ"]["ibkr_next"], "1OZ APR27")
+        self.assertEqual(by_sym["1OZ"]["ibkr_pair"], "1OZ FEB27 ➔ 1OZ APR27")
+        self.assertEqual(by_sym["1OZ"]["contract_pair"], "1OZG7 ➔ 1OZJ7")
+        self.assertEqual(by_sym["1OZ"]["deadline_date"], "2027-01-27")
         self.assertEqual(by_sym["MNQ / NQ"]["ibkr_pair"], "MNQ MAR27 ➔ MNQ JUN27")
         self.assertEqual(by_sym["MCL"]["ibkr_pair"], "MCL FEB27 ➔ MCL MAR27")
         self.assertEqual(by_sym["10Y"]["ibkr_pair"], "10Y DEC26 ➔ 10Y JAN27")
         self.assertEqual(by_sym["TMF / TX"]["ibkr_pair"], "202701 (1月) ➔ 202702 (2月)")
+
+        # Verify exact 2027 COMEX 1OZ expiry dates match IBKR screenshot day-for-day
+        expected_2027 = [
+            (date(2027, 2, 1), "1OZ APR27", "2027-03-29"),
+            (date(2027, 4, 1), "1OZ JUN27", "2027-05-26"),
+            (date(2027, 6, 1), "1OZ AUG27", "2027-07-28"),
+        ]
+        for ref_d, exp_front, exp_dt in expected_2027:
+            c1oz = {c["symbol"]: c for c in compute_all_rollovers(today_tw=ref_d, today_us=ref_d)}["1OZ"]
+            self.assertEqual(c1oz["ibkr_front"], exp_front)
+            self.assertEqual(c1oz["deadline_date"], exp_dt)
 
 
 if __name__ == "__main__":

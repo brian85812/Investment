@@ -158,10 +158,11 @@ def compute_all_rollovers(today_tw: date | None = None, today_us: date | None = 
         "note": "季合約（3/6/9/12），務必於結算前週四收盤前用 Calendar Spread 換季。",
     })
 
-    # 3. 1盎司微黃金 1OZ (偶數主力月 Feb/Apr/Jun/Aug/Oct/Dec，現金結算，最後交易日為該月倒數第 3 個美股營業日)
+    # 3. 1盎司微黃金 1OZ (偶數主力月 Feb/Apr/Jun/Aug/Oct/Dec，現金結算，最後交易日為合約月前一個月倒數第 3 個美股營業日)
     g1oz_y, g1oz_m = today_us.year, next((m for m in MGC_EVEN_MONTHS if m >= today_us.month), 2)
     while True:
-        g1oz_exp = _sub_us_business_days(_last_us_business_day(g1oz_y, g1oz_m), 2)
+        py, pm = _prev_ym(g1oz_y, g1oz_m)
+        g1oz_exp = _sub_us_business_days(_last_us_business_day(py, pm), 2)
         if today_us <= g1oz_exp:
             break
         g1oz_y, g1oz_m = _next_ym(g1oz_y, g1oz_m, MGC_EVEN_MONTHS)
@@ -185,7 +186,7 @@ def compute_all_rollovers(today_tw: date | None = None, today_us: date | None = 
         "phase": phase,
         "status_class": cls,
         "badge": badge,
-        "note": "偶數主力月（2/4/6/8/10/12），現金結算無實物交割風險；提前 3～5 天換月（大資金可換 10 盎司 MGC）。",
+        "note": "偶數主力月（2/4/6/8/10/12），於合約月前一個月倒數第3個美股營業日現金結算（例：1OZ FEB27 於 1/27 到期），無實物交割風險；提前 3～5 天換月。",
     })
 
     # 4. 微輕原油 MCL (近月結算為交割月前月 25 日—若非美股營業日則往前順延至最近營業日—再往前第 3 個營業日)
