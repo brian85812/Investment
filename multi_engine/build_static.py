@@ -188,13 +188,23 @@ def format_telegram_summary(payload: dict, session: str = "all") -> str:
 
     rep = payload.get("health_report")
     if isinstance(rep, dict):
-        st_raw = str(rep.get("overall_status", "unknown"))
-        icon = {"green": "🟢", "yellow": "🟡", "red": "🔴"}.get(st_raw, "⚪")
-        hy_bps = (rep.get("hy_oas") or {}).get("latest_bps")
-        hy_txt = f"HY OAS {hy_bps}bps" if hy_bps is not None else "HY OAS --"
+        hy_obj = rep.get("hy_oas") or {}
+        hy_pct = hy_obj.get("latest_pct")
+        if hy_pct is None and hy_obj.get("latest_bps") is not None:
+            hy_pct = float(hy_obj["latest_bps"]) / 100.0
         red_items = rep.get("red_items") or []
         red_txt = f"｜紅線：{', '.join(str(x) for x in red_items)}" if red_items else ""
-        lines.append(f"• 哨兵：{icon} {hy_txt}{red_txt}")
+        if hy_pct is not None:
+            hy_pct_f = float(hy_pct)
+            if hy_pct_f >= 5.0:
+                c_icon, c_word = "🔴", "緊縮禁借"
+            elif hy_pct_f >= 4.0:
+                c_icon, c_word = "🟡", "偏緊"
+            else:
+                c_icon, c_word = "🟢", "正常"
+            lines.append(f"• 信貸風險：{c_icon} {c_word}（垃圾債利差 {hy_pct_f:.2f}%｜紅線 5.0%）{red_txt}")
+        else:
+            lines.append(f"• 信貸風險：⚪ 資料暫缺{red_txt}")
 
     return "\n".join(lines)
 

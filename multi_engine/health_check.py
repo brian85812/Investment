@@ -193,13 +193,13 @@ def evaluate_hy_oas(oas_series: Optional[pd.Series]) -> dict:
 
     if val >= 5.00:
         st = "red"
-        lbl = f"🔴 信貸緊縮紅燈 ({val:.2f}% / {bps}bps)｜嚴禁借貸加碼或私自提槓桿"
+        lbl = f"🔴 信貸緊縮紅燈 (違約利差 {val:.2f}% ≥ 5.0% 紅線)｜嚴禁借貸加碼或私自提槓桿"
     elif val >= 4.00:
         st = "yellow"
-        lbl = f"🟡 信貸利差警戒 ({val:.2f}% / {bps}bps)｜維持系統規則，禁借貸加碼"
+        lbl = f"🟡 信貸偏緊警戒 (違約利差 {val:.2f}%｜紅線 5.0%)｜維持系統規則，禁借貸加碼"
     else:
         st = "green"
-        lbl = f"🟢 信貸環境正常 ({val:.2f}% / {bps}bps)"
+        lbl = f"🟢 信貸環境正常 (違約利差 {val:.2f}%｜距紅線 5.0% 尚餘 +{5.0 - val:.2f}%)"
 
     return {
         "status": st,

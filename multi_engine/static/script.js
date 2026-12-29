@@ -4,9 +4,11 @@
     const GIST_CFG_KEY = "me_dash_v1_gist_cfg";
     const GIST_META_KEY = "me_dash_v1_gist_meta";
     const GIST_FILENAME = "multi_engine_state.json";
+    const RENDER_API_BASE = "https://investment-c52f.onrender.com";
     let PAYLOAD = null;
     let ACTIVE_TAB = "us";
     let IS_FLASK = true;
+    let SYNCED_FROM_RENDER = false;
     let INPUTS_BOUND = false;
     let SYNC_POLL_TIMER = null;
     let GIST_ETAG = null;
@@ -3031,6 +3033,17 @@
         pill.className = `badge ${cls}`;
 
         const hy = rep.hy_oas || {};
+        const hyPct = hy.latest_pct != null && Number.isFinite(Number(hy.latest_pct))
+            ? Number(hy.latest_pct)
+            : (hy.latest_bps != null && Number.isFinite(Number(hy.latest_bps)) ? Number(hy.latest_bps) / 100 : null);
+        const hyWord = hyPct === null ? "--" : (hyPct >= 5.0 ? "緊縮禁借" : (hyPct >= 4.0 ? "偏緊警戒" : "正常"));
+        const hySub = hyPct === null
+            ? escapeHtml(hy.label || "--")
+            : (hyPct >= 5.0
+                ? "🔴 已破 5.0% 紅線｜嚴禁借貸或加槓桿"
+                : (hyPct >= 4.0
+                    ? `🟡 距 5.0% 紅線尚餘 +${(5.0 - hyPct).toFixed(2)}%（<4%正常・4~5%警戒）`
+                    : `🟢 距 5.0% 紅線尚餘 +${(5.0 - hyPct).toFixed(2)}%（<4%正常・4~5%警戒）`));
         const sc = rep.sc_regime || {};
         const a4 = sc.alarm4 || {};
         const a2 = sc.alarm2 || {};
@@ -3041,13 +3054,13 @@
         body.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
                 <span class="font-mono" style="font-size:0.74rem;color:var(--text-muted)">最後巡檢：${escapeHtml(rep.generated_at || rep.as_of_date || "--")}</span>
-                ${IS_FLASK ? `<button type="button" id="health-refresh-btn" class="btn-small">↻ 重跑體制巡檢</button>` : ""}
+                <button type="button" id="health-refresh-btn" class="btn-small">↻ 重跑體制巡檢</button>
             </div>
             <div class="health-grid font-mono">
                 <div class="kpi-box">
-                    <span class="kpi-label">🇺🇸 高收益債利差 HY OAS (紅線 ≥500bps)</span>
-                    <div class="kpi-val">${hy.latest_bps ?? "--"} bps (${hy.latest_pct ?? "--"}%)</div>
-                    <div class="kpi-sub">${escapeHtml(hy.label || "--")}</div>
+                    <span class="kpi-label">🇺🇸 企業違約風險（垃圾債利差｜紅線 ≥5.0%）</span>
+                    <div class="kpi-val">${hyPct !== null ? `${hyPct.toFixed(2)}%（${hyWord}）` : "--"}</div>
+                    <div class="kpi-sub">${hySub}</div>
                 </div>
                 <div class="kpi-box">
                     <span class="kpi-label">📈 鬧鐘 ④ 1Y波動 (參考; 已由 SV25 防護)</span>
@@ -3068,7 +3081,8 @@
                 hBtn.textContent = "巡檢中...";
                 hBtn.disabled = true;
                 try {
-                    const r = await fetch("/api/health-report/refresh", { method: "POST" });
+                    const url = `${IS_FLASK ? "" : RENDER_API_BASE}/api/health-report/refresh`;
+                    const r = await fetch(url, { method: "POST", cache: "no-store" });
                     const res = await r.json();
                     if (res.ok && res.report) {
                         PAYLOAD.health_report = res.report;
@@ -3297,15 +3311,25 @@
         const svPct = Math.round(Number(sv.active_scale ?? 1.0) * 100);
         const svPillCls = svPct >= 99 ? "ok" : (svPct >= 60 ? "warn" : "danger");
         const ibOn = Boolean(sat?.active_signal_on);
-        const hySt = PAYLOAD.health_report?.overall_status || "unknown";
-        const hyBps = PAYLOAD.health_report?.hy_oas?.latest_bps;
-        const hyCls = hySt === "green" ? "ok" : (hySt === "red" ? "danger" : (hySt === "yellow" ? "warn" : ""));
+        const hyObj = PAYLOAD.health_report?.hy_oas || {};
+        const hyPct = hyObj.latest_pct != null && Number.isFinite(Number(hyObj.latest_pct))
+            ? Number(hyObj.latest_pct)
+            : (hyObj.latest_bps != null && Number.isFinite(Number(hyObj.latest_bps)) ? Number(hyObj.latest_bps) / 100 : null);
+        const hasRed = Boolean(PAYLOAD.health_report?.has_red);
+        let creditPillHtml = `<span class="cockpit-pill">信貸 --</span>`;
+        if (hasRed) {
+            creditPillHtml = `<span class="cockpit-pill danger">🚨 體制紅燈</span>`;
+        } else if (hyPct !== null) {
+            if (hyPct >= 5.0) creditPillHtml = `<span class="cockpit-pill danger">信貸 🔴 緊縮禁借 (${hyPct.toFixed(1)}%)</span>`;
+            else if (hyPct >= 4.0) creditPillHtml = `<span class="cockpit-pill warn">信貸 🟡 偏緊 (${hyPct.toFixed(1)}%)</span>`;
+            else creditPillHtml = `<span class="cockpit-pill ok">信貸 🟢 正常 (${hyPct.toFixed(1)}%)</span>`;
+        }
         if (pillsEl) {
             pillsEl.innerHTML = [
                 `<span class="cockpit-pill ${futCount > 0 ? "warn" : "ok"}">期貨待下單 ${futCount}</span>`,
                 `<span class="cockpit-pill ${svPillCls}">SV25 ${svPct}%</span>`,
                 `<span class="cockpit-pill ${ibOn ? "ok" : ""}">IBIT ${ibOn ? "5%多" : "空手"}</span>`,
-                `<span class="cockpit-pill ${hyCls}">哨兵 ${hyBps != null ? `${hyBps}bps` : "--"}</span>`,
+                creditPillHtml,
             ].join("");
         }
 
@@ -3426,12 +3450,15 @@
         dot.className = `brand-dot ${gs.has_action ? "warn" : ""}`;
 
         const isUpdating = Boolean(IS_FLASK && PAYLOAD?._meta?.is_updating);
+        const syncTag = SYNCED_FROM_RENDER ? " · ⚡即時" : "";
         document.getElementById("data-date-tag").textContent = isUpdating
             ? `美 ${PAYLOAD.asof?.us || "--"} · 台 ${PAYLOAD.asof?.tw || "--"} · 🔄 背景同步最新收盤中...`
-            : `美 ${PAYLOAD.asof?.us || "--"} · 台 ${PAYLOAD.asof?.tw || "--"}`;
+            : `美 ${PAYLOAD.asof?.us || "--"} · 台 ${PAYLOAD.asof?.tw || "--"}${syncTag}`;
 
-        if (IS_FLASK) {
-            document.getElementById("refresh-btn").classList.remove("hidden");
+        const refEl = document.getElementById("refresh-btn");
+        if (refEl) {
+            refEl.classList.remove("hidden");
+            refEl.title = IS_FLASK ? "強制重新抓取最新行情" : "從 Render 即時伺服器同步最新行情";
         }
 
         const scSvPill = document.getElementById("pill-sc-sv");
@@ -3512,21 +3539,109 @@
         });
     });
 
+    function isValidDashboardPayload(p) {
+        return Boolean(p && typeof p === "object" && p.scheme_c && p.cta && p.semivol);
+    }
+
+    function isPayloadNewer(cand, cur) {
+        if (!isValidDashboardPayload(cand)) return false;
+        if (!isValidDashboardPayload(cur)) return true;
+        const normD = (v) => {
+            const s = String(v || "").trim();
+            return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
+        };
+        const cUs = normD(cand.asof?.us), kUs = normD(cur.asof?.us);
+        const cTw = normD(cand.asof?.tw), kTw = normD(cur.asof?.tw);
+        if (kUs && cUs && cUs < kUs) return false;
+        if (kTw && cTw && cTw < kTw) return false;
+        if ((cUs && (!kUs || cUs > kUs)) || (cTw && (!kTw || cTw > kTw))) return true;
+        if (cUs === kUs && cTw === kTw) {
+            const cGen = String(cand.generated_at || "");
+            const kGen = String(cur.generated_at || "");
+            return Boolean(cGen && kGen && cGen > kGen);
+        }
+        return false;
+    }
+
+    async function syncFromRenderIfNewer() {
+        if (IS_FLASK) return;
+        const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+        try {
+            const r = await fetch(`${RENDER_API_BASE}/api/dashboard`, {
+                cache: "no-store",
+                signal: ctrl ? ctrl.signal : undefined,
+            });
+            if (!r.ok || r.status !== 200) return;
+            const fresh = await r.json();
+            if (isPayloadNewer(fresh, PAYLOAD)) {
+                PAYLOAD = fresh;
+                SYNCED_FROM_RENDER = true;
+                renderAll();
+            }
+        } catch {
+            // static fallback stays silently intact if Render is sleeping/unreachable
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+    }
+
     const refBtn = document.getElementById("refresh-btn");
     if (refBtn) {
         refBtn.addEventListener("click", async () => {
             refBtn.textContent = "更新中...";
             refBtn.disabled = true;
+            let showWakeHint = false;
             try {
-                const r = await fetch("/api/refresh", { method: "POST" });
-                const res = await r.json();
-                if (res.payload) {
-                    PAYLOAD = res.payload;
-                    renderAll();
+                if (IS_FLASK) {
+                    const r = await fetch("/api/refresh", { method: "POST" });
+                    const res = await r.json();
+                    if (res.payload) {
+                        PAYLOAD = res.payload;
+                        renderAll();
+                    }
+                } else {
+                    let cand = null;
+                    try {
+                        const r = await fetch(`${RENDER_API_BASE}/api/refresh`, { method: "POST", cache: "no-store" });
+                        if (r.ok && r.status === 200) {
+                            const res = await r.json();
+                            if (isValidDashboardPayload(res?.payload)) cand = res.payload;
+                        }
+                    } catch {
+                        // fallback to GET /api/dashboard
+                    }
+                    if (!cand) {
+                        const r2 = await fetch(`${RENDER_API_BASE}/api/dashboard`, { cache: "no-store" });
+                        if (r2.ok && r2.status === 200) {
+                            const d2 = await r2.json();
+                            if (isValidDashboardPayload(d2)) cand = d2;
+                        }
+                    }
+                    if (cand) {
+                        const sameDates = cand.asof?.us === PAYLOAD?.asof?.us && cand.asof?.tw === PAYLOAD?.asof?.tw;
+                        if (!PAYLOAD || isPayloadNewer(cand, PAYLOAD) || sameDates) {
+                            PAYLOAD = cand;
+                            SYNCED_FROM_RENDER = true;
+                            renderAll();
+                        }
+                    } else {
+                        showWakeHint = true;
+                    }
                 }
+            } catch {
+                if (!IS_FLASK) showWakeHint = true;
             } finally {
-                refBtn.textContent = "↻ 更新";
-                refBtn.disabled = false;
+                if (showWakeHint) {
+                    refBtn.textContent = "Render喚醒中，請15秒後再按";
+                    setTimeout(() => {
+                        refBtn.textContent = "↻ 更新";
+                        refBtn.disabled = false;
+                    }, 2500);
+                } else {
+                    refBtn.textContent = "↻ 更新";
+                    refBtn.disabled = false;
+                }
             }
         });
     }
@@ -3541,7 +3656,11 @@
             PAYLOAD = data;
             renderAll();
             startCloudAutoSync();
-            scheduleSyncPoll(data.generated_at);
+            if (IS_FLASK) {
+                scheduleSyncPoll(data.generated_at);
+            } else {
+                syncFromRenderIfNewer();
+            }
         })
         .catch((err) => {
             document.getElementById("loading-box").innerHTML = `<p style="color:var(--bear)">載入失敗：${escapeHtml(err.message)}</p>`;
