@@ -2485,47 +2485,104 @@
             }
             const totalBefore = sumVal;
             const totalAfter = totalBefore + newCash;
-            const depTargets = buildTargetMapForHeld(scr, totalAfter, heldEntries);
-            const wfItems = heldEntries.map((e) => ({
-                key: e.symbol,
-                cur: e.value || 0,
-                target: depTargets[e.symbol]?.amt || (totalAfter / Math.max(topN, heldEntries.length)),
-            }));
-            const { alloc, rem } = waterFillToTargets(wfItems, newCash);
-            if (rem > 1e-6 && wfItems.length > 0) {
-                const totW = wfItems.reduce((acc, it) => acc + (depTargets[it.key]?.weight || 1.0 / wfItems.length), 0);
-                wfItems.forEach((it) => {
-                    const share = totW > 0 ? (depTargets[it.key]?.weight || 0) / totW : 1.0 / wfItems.length;
-                    alloc[it.key] += rem * share;
-                });
+            const keepSet = new Set((diff.keep || []).map((x) => String(x.ticker).toUpperCase()));
+            const keptEntries = heldEntries.filter((e) => keepSet.has(String(e.symbol).toUpperCase()));
+            const sellEntries = heldEntries.filter((e) => !keepSet.has(String(e.symbol).toUpperCase()));
+            const sellNames = sellEntries.map((e) => {
+                const sym = String(e.symbol).toUpperCase();
+                return escapeHtml((bySym[sym] || {}).name || sym);
+            });
+
+            if (keptEntries.length === 0) {
+                box.innerHTML = `<div class="action-plan-empty">⚠️ 目前持有 <b>${sellEntries.length}</b> 檔已全數跌出保護帶（${sellNames.join("、")}），目標皆為 <b>0%・嚴禁加碼</b>！請切回「🔄 換股日模式」處理換股。</div>`;
+                return;
             }
 
-            const buyRows = heldEntries
-                .filter((e) => (alloc[e.symbol] || 0) >= 1)
-                .sort((a, b) => (alloc[b.symbol] || 0) - (alloc[a.symbol] || 0));
-            const untouchedCount = heldEntries.length - buyRows.length;
+            const depTargets = computeSlotTargetsForSelection([...(diff.keep || []), ...(diff.buy || [])], totalAfter, scr);
+            const tier1Top10 = [];
+            const tier2Buffer = [];
+            keptEntries.forEach((e) => {
+                const sym = String(e.symbol).toUpperCase();
+                const rk = Number(bySym[sym]?.rank) || 999;
+                const item = {
+                    key: sym,
+                    cur: e.value || 0,
+                    target: depTargets[sym]?.amt || (totalAfter / Math.max(topN, keptEntries.length)),
+                    entry: e,
+                    rank: rk,
+                    isTop10: rk <= topN,
+                };
+                if (item.isTop10) {
+                    tier1Top10.push(item);
+                } else {
+                    tier2Buffer.push(item);
+                }
+            });
+
+            const alloc = {};
+            keptEntries.forEach((e) => { alloc[String(e.symbol).toUpperCase()] = 0; });
+            let rem = newCash;
+
+            // Stage 1: fill currently Top-10 flowers below their RankTilt target first
+            if (rem > 1e-6 && tier1Top10.length > 0) {
+                const wf1 = waterFillToTargets(tier1Top10, rem);
+                Object.keys(wf1.alloc).forEach((k) => { alloc[k] = (alloc[k] || 0) + wf1.alloc[k]; });
+                rem = wf1.rem;
+            }
+            // Stage 2: only if cash remains, fill buffer-zone holdings (rank 11..bufferN)
+            if (rem > 1e-6 && tier2Buffer.length > 0) {
+                const wf2 = waterFillToTargets(tier2Buffer, rem);
+                Object.keys(wf2.alloc).forEach((k) => { alloc[k] = (alloc[k] || 0) + wf2.alloc[k]; });
+                rem = wf2.rem;
+            }
+            // Stage 3: if all kept targets are full, distribute surplus pro-rata to Top-10 (or buffer if no Top-10 held)
+            if (rem > 1e-6) {
+                const overflowPool = tier1Top10.length > 0 ? tier1Top10 : tier2Buffer;
+                const totW = overflowPool.reduce((acc, it) => acc + (depTargets[it.key]?.weight || 1.0 / overflowPool.length), 0);
+                overflowPool.forEach((it) => {
+                    const share = totW > 0 ? (depTargets[it.key]?.weight || 0) / totW : 1.0 / overflowPool.length;
+                    alloc[it.key] = (alloc[it.key] || 0) + rem * share;
+                });
+                rem = 0;
+            }
+
+            const itemMetaBySym = {};
+            [...tier1Top10, ...tier2Buffer].forEach((it) => { itemMetaBySym[it.key] = it; });
+            const buyRows = keptEntries
+                .filter((e) => (alloc[String(e.symbol).toUpperCase()] || 0) >= 1)
+                .sort((a, b) => (alloc[String(b.symbol).toUpperCase()] || 0) - (alloc[String(a.symbol).toUpperCase()] || 0));
+            const untouchedKeptCount = keptEntries.length - buyRows.length;
             const maxSlotRef = Math.max(targetPerSlot, totalAfter * 0.13);
+            const exclNote = sellEntries.length > 0
+                ? ` ｜ 🚫 已排除 <b>${sellEntries.length}</b> 檔出榜股（目標 0%・嚴禁加碼：${sellNames.join("、")}）`
+                : "";
 
             box.innerHTML = `
                 <div class="action-plan-head">
-                    <b>📋 平日大筆入金「依 RankTilt 水桶補最輕」防呆配單表（不換股・零賣出）</b>
+                    <b>📋 平日大筆入金「先補 Top ${topN} 鮮花 → 再補保護帶 → 禁灌出榜雜草」配單表（零賣出）</b>
                     <span class="font-mono">投入 ${curPrefix}${fmtNum(newCash, 0)} ➔ 投資後總池 ${curPrefix}${fmtNum(totalAfter, 0)} (目標 13%→7%)</span>
                 </div>
                 ${buildFatFingerGuardBar(maxSlotRef, curPrefix, isTw)}
+                ${buyRows.length ? `
                 <table class="action-plan-table font-mono">
                     <thead><tr><th>動作</th><th>標的</th><th>目前市值 (佔比/目標)</th><th>參考股價</th><th>建議買進金額</th><th>🛡️ 防呆建議股數 (照抄)</th><th>股數×股價核對</th><th>買後市值 (新佔比)</th></tr></thead>
                     <tbody>
                         ${buyRows.map((e) => {
-                            const add = alloc[e.symbol] || 0;
+                            const sym = String(e.symbol).toUpperCase();
+                            const meta = itemMetaBySym[sym];
+                            const add = alloc[sym] || 0;
                             const cur = e.value || 0;
                             const after = cur + add;
-                            const name = (bySym[e.symbol] || {}).name || e.symbol;
-                            const tgtPct = depTargets[e.symbol]?.pct ?? 10.0;
-                            const px = getStockPrice(scr, e.symbol);
+                            const name = (bySym[sym] || {}).name || sym;
+                            const tgtPct = depTargets[sym]?.pct ?? 10.0;
+                            const px = getStockPrice(scr, sym);
                             const shInfo = calcOrderShares(add, px, isTw);
                             const checkStr = shInfo.estCost > 0 ? `${curPrefix}${fmtNum(shInfo.estCost, 0)}` : "--";
+                            const badgeText = meta?.isTop10
+                                ? `🌸 補Top${topN} (#${meta.rank})`
+                                : `💧 補保護帶 (#${meta?.rank < 999 ? meta.rank : "?"})`;
                             return `<tr>
-                                <td><span class="cmd-badge buy">💧 補最輕</span></td>
+                                <td><span class="cmd-badge buy">${badgeText}</span></td>
                                 <td><b>${escapeHtml(name)}</b></td>
                                 <td>${curPrefix}${fmtNum(cur, 0)} (${((cur / totalBefore) * 100).toFixed(1)}% / 目標${tgtPct.toFixed(1)}%)</td>
                                 <td>${px ? fmtNum(px, 2) : "--"}</td>
@@ -2537,7 +2594,8 @@
                         }).join("")}
                     </tbody>
                 </table>
-                <div class="action-plan-foot font-mono">✅ 其餘 <b>${untouchedCount}</b> 檔權重較接近 RankTilt 目標之續抱股完全不動（免手續費、免賣股）。</div>
+                ` : `<div class="action-plan-empty">✅ 所有續抱股皆已達目標權重，暫無需買進。</div>`}
+                <div class="action-plan-foot font-mono">✅ 其餘 <b>${untouchedKeptCount}</b> 檔續抱股維持不動（免手續費、免賣股）${exclNote}。</div>
             `;
             attachCopyShareHandlers(box);
             return;
