@@ -192,6 +192,21 @@
         }
     }
 
+    function syncIbitControlsFromState(skipEl = null) {
+        const val = Number(state.ibitValUsd) || 0;
+        ["in-ibit-val-top", "in-ibit-val"].forEach((id) => {
+            const el = document.getElementById(id);
+            if (!el || el === skipEl || document.activeElement === el) return;
+            el.value = val;
+        });
+        const shared = Boolean(state.ibitShareUsPool);
+        ["chk-ibit-share-us-top", "chk-ibit-share-us"].forEach((id) => {
+            const el = document.getElementById(id);
+            if (!el || el === skipEl) return;
+            el.checked = shared;
+        });
+    }
+
     function syncDomInputsToState() {
         const fieldMap = [
             ["in-us-stock", "usStock"],
@@ -204,7 +219,6 @@
             ["pos-1oz", "pos1oz"],
             ["pos-10y", "pos10y"],
             ["pos-mcl", "posMcl"],
-            ["in-ibit-val", "ibitValUsd"],
         ];
         fieldMap.forEach(([id, key]) => {
             const el = document.getElementById(id);
@@ -216,9 +230,27 @@
                 state[key] = v;
             }
         });
-        const ibitShareEl = document.getElementById("chk-ibit-share-us");
-        if (ibitShareEl) {
-            state.ibitShareUsPool = Boolean(ibitShareEl.checked);
+        const ibitTopEl = document.getElementById("in-ibit-val-top");
+        const ibitDrawerEl = document.getElementById("in-ibit-val");
+        const ibitSrc = (document.activeElement === ibitDrawerEl && ibitDrawerEl)
+            ? ibitDrawerEl
+            : (ibitTopEl || ibitDrawerEl);
+        if (ibitSrc) {
+            const raw = String(ibitSrc.value ?? "").trim();
+            if (raw !== "") {
+                const v = parseFloat(raw);
+                if (Number.isFinite(v) && v >= 0) {
+                    state.ibitValUsd = v;
+                }
+            }
+        }
+        const chkTopEl = document.getElementById("chk-ibit-share-us-top");
+        const chkDrawerEl = document.getElementById("chk-ibit-share-us");
+        const chkSrc = (document.activeElement === chkDrawerEl && chkDrawerEl)
+            ? chkDrawerEl
+            : (chkTopEl || chkDrawerEl);
+        if (chkSrc) {
+            state.ibitShareUsPool = Boolean(chkSrc.checked);
         }
     }
 
@@ -316,6 +348,7 @@
             ["pos-1oz", "pos1oz"],
             ["pos-10y", "pos10y"],
             ["pos-mcl", "posMcl"],
+            ["in-ibit-val-top", "ibitValUsd"],
             ["in-ibit-val", "ibitValUsd"],
         ];
         fieldMap.forEach(([id, key]) => {
@@ -325,6 +358,8 @@
                 el.value = state[key];
             }
         });
+        const chkTop = document.getElementById("chk-ibit-share-us-top");
+        if (chkTop) chkTop.checked = Boolean(state.ibitShareUsPool);
         renderIbitSatellite(PAYLOAD.ibit_satellite);
         const activeEl = document.activeElement;
         const inScreener = Boolean(activeEl && document.getElementById("screener-body")?.contains(activeEl));
@@ -1019,6 +1054,36 @@
                 el.addEventListener("change", onCalcEdit);
             }
         });
+        const ibitTopInp = document.getElementById("in-ibit-val-top");
+        if (ibitTopInp) {
+            if (document.activeElement !== ibitTopInp) {
+                ibitTopInp.value = Number(state.ibitValUsd) || 0;
+            }
+            if (!INPUTS_BOUND) {
+                const onIbitTopEdit = () => {
+                    const v = parseFloat(ibitTopInp.value);
+                    state.ibitValUsd = Number.isFinite(v) && v >= 0 ? v : 0;
+                    syncIbitControlsFromState(ibitTopInp);
+                    saveState(state);
+                    renderCalculatorOutputs();
+                };
+                ibitTopInp.addEventListener("input", onIbitTopEdit);
+                ibitTopInp.addEventListener("change", onIbitTopEdit);
+            }
+        }
+        const chkIbitTop = document.getElementById("chk-ibit-share-us-top");
+        if (chkIbitTop) {
+            chkIbitTop.checked = Boolean(state.ibitShareUsPool);
+            if (!INPUTS_BOUND) {
+                chkIbitTop.addEventListener("change", () => {
+                    state.ibitShareUsPool = Boolean(chkIbitTop.checked);
+                    syncIbitControlsFromState(chkIbitTop);
+                    saveState(state);
+                    if (PAYLOAD?.ibit_satellite) renderIbitSatellite(PAYLOAD.ibit_satellite);
+                    renderCalculatorOutputs();
+                });
+            }
+        }
         INPUTS_BOUND = true;
     }
 
@@ -1638,6 +1703,7 @@
             const onIbitEdit = () => {
                 const v = parseFloat(inp.value);
                 state.ibitValUsd = Number.isFinite(v) && v >= 0 ? v : 0;
+                syncIbitControlsFromState(inp);
                 saveState(state);
                 renderCalculatorOutputs();
             };
@@ -1648,11 +1714,13 @@
         if (chkShare) {
             chkShare.addEventListener("change", () => {
                 state.ibitShareUsPool = Boolean(chkShare.checked);
+                syncIbitControlsFromState(chkShare);
                 saveState(state);
                 renderIbitSatellite(sat);
                 renderCalculatorOutputs();
             });
         }
+        syncIbitControlsFromState();
         updateIbitSatelliteCalc(sat);
     }
 

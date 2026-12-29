@@ -80,6 +80,16 @@
                                 <input type="number" id="in-us-cash" class="font-mono" placeholder="65000" min="0" step="any">
                             </div>
                         </div>
+                        <div class="field-row" style="margin-top:8px;align-items:end;">
+                            <div class="field">
+                                <label for="in-ibit-val-top">IBIT 市值 (USD) <span class="tag-60">5%衛星</span></label>
+                                <input type="number" id="in-ibit-val-top" class="font-mono" placeholder="0" min="0" step="any">
+                            </div>
+                            <label for="chk-ibit-share-us-top" style="display:flex;align-items:center;gap:6px;font-size:0.76rem;color:var(--text-dim);cursor:pointer;padding-bottom:7px;user-select:none;">
+                                <input type="checkbox" id="chk-ibit-share-us-top" style="width:15px;height:15px;accent-color:var(--accent,#3b82f6);cursor:pointer;flex:0 0 auto;">
+                                <span><b>IBIT 併入美股池共用</b>（PM 50% MM，現金欄勿重複填）</span>
+                            </label>
+                        </div>
                     </div>
 
                     <div class="input-card">
@@ -267,6 +277,6 @@
         </div>
     </div>
 
-    <script src="/static/script.js?v=25"></script>
+    <script src="/static/script.js?v=26"></script>
 </body>
 </html>
