@@ -27,6 +27,7 @@
         twCash: 2200000,
         fx: 32.5,
         ibitValUsd: 0,
+        ibitShareUsPool: true,
         posMnq: 0,
         posTmf: 0,
         pos1oz: 0,
@@ -215,6 +216,10 @@
                 state[key] = v;
             }
         });
+        const ibitShareEl = document.getElementById("chk-ibit-share-us");
+        if (ibitShareEl) {
+            state.ibitShareUsPool = Boolean(ibitShareEl.checked);
+        }
     }
 
     function formatSyncSnapshotSummary(obj) {
@@ -1025,17 +1030,23 @@
         const twStock = Math.max(0, Number(state.twStock) || 0);
         const twCash = Math.max(0, Number(state.twCash) || 0);
 
-        const usTotalUsd = usStock + usCash;
+        const ibitValUsd = Math.max(0, Number(state.ibitValUsd) || 0);
+        const ibitShared = Boolean(state.ibitShareUsPool);
+        const usTotalUsd = usStock + usCash + (ibitShared ? ibitValUsd : 0);
         const twTotalTwd = twStock + twCash;
         const totalUsd = usTotalUsd + twTotalTwd / fx;
         const totalTwd = totalUsd * fx;
 
         const eqEl = document.getElementById("total-equity-summary");
-        const ibitValUsd = Math.max(0, Number(state.ibitValUsd) || 0);
-        const grandTotalUsd = totalUsd + ibitValUsd;
+        const grandTotalUsd = ibitShared ? totalUsd : (totalUsd + ibitValUsd);
         if (eqEl) {
-            const satNote = ibitValUsd > 0 ? `<br><span style="color:var(--text-dim);font-size:0.7rem">+ IBIT 衛星 US$ ${fmtNum(ibitValUsd, 0)} (總計 US$ ${fmtNum(grandTotalUsd, 0)})</span>` : "";
-            eqEl.innerHTML = `核心總資產：<br><b>US$ ${fmtNum(totalUsd, 0)}</b><br>≈ NT$ ${fmtNum(totalTwd, 0)}${satNote}`;
+            const satNote = ibitValUsd > 0
+                ? (ibitShared
+                    ? `<br><span style="color:var(--text-dim);font-size:0.7rem">含 IBIT 共用 US$ ${fmtNum(ibitValUsd, 0)} (PM 計 50% MM)</span>`
+                    : `<br><span style="color:var(--text-dim);font-size:0.7rem">+ IBIT 獨立衛星 US$ ${fmtNum(ibitValUsd, 0)} (總計 US$ ${fmtNum(grandTotalUsd, 0)})</span>`)
+                : "";
+            const totalLabel = (ibitShared && ibitValUsd > 0) ? "總資產 (含IBIT共用)：" : "核心總資產：";
+            eqEl.innerHTML = `${totalLabel}<br><b>US$ ${fmtNum(totalUsd, 0)}</b><br>≈ NT$ ${fmtNum(totalTwd, 0)}${satNote}`;
         }
 
         const scUs = PAYLOAD.scheme_c.us;
@@ -1211,11 +1222,12 @@
         const usIntraDeltaUsd = usStock - (usActTgtPct / 100) * usTotalUsd;
         const twIntraDeltaTwd = twStock - (twActTgtPct / 100) * twTotalTwd;
 
-        // US IBKR Portfolio Margin: stock MM 20% + MNQ MM 8% + CTA MM 8%
+        // US IBKR Portfolio Margin: stock MM 20% + IBIT MM 50% (conservative, if shared) + MNQ MM 8% + CTA MM 8%
         const ctaSumUsd = (PAYLOAD.cta?.legs || []).reduce((acc, l) => acc + totalUsd * Math.abs(Number(l.active_total_weight)), 0);
-        const usMmUsd = 0.20 * usStock + 0.08 * mnqRiskNotional + 0.08 * ctaSumUsd;
+        const ibitMmUsd = ibitShared ? (0.50 * ibitValUsd) : 0;
+        const usMmUsd = 0.20 * usStock + ibitMmUsd + 0.08 * mnqRiskNotional + 0.08 * ctaSumUsd;
         const usMmPct = usTotalUsd > 0 ? (usMmUsd / usTotalUsd) * 100 : 0;
-        const usPmDenom = 0.80 * usStock + 0.92 * mnqRiskNotional;
+        const usPmDenom = 0.80 * usStock + (ibitShared ? 0.50 * ibitValUsd : 0) + 0.92 * mnqRiskNotional;
         const usPmCushionPct = usPmDenom > 0 ? -((usTotalUsd - usMmUsd) / usPmDenom) * 100 : -999;
 
         // TW Segregated Futures Margin: TMF MM 12% strictly against pure TWD futures cash
@@ -1273,7 +1285,7 @@
 
         document.getElementById("safety-strip").innerHTML = `
             <div class="safety-pill ${mnqSafeCls}">
-                <span class="safety-k">🇺🇸 美股 IBKR PM 維持率與安全墊 (MM &lt;50%｜崩盤紅線 -15%)</span>
+                <span class="safety-k">🇺🇸 美股 IBKR PM 維持率與安全墊 (MM &lt;50%｜崩盤紅線 -15%${(ibitShared && ibitValUsd > 0) ? "｜含IBIT 50%MM" : ""})</span>
                 <div class="safety-v font-mono">${usPmCushionText}</div>
             </div>
             <div class="safety-pill ${tmfSafeCls}">
@@ -1468,10 +1480,11 @@
         const kpiBox = document.getElementById("ibit-budget-kpi");
         if (!box || !sat) return;
         const fx = Math.max(1, Number(state.fx) || 32.5);
-        const usTotalUsd = Math.max(0, Number(state.usStock) || 0) + Math.max(0, Number(state.usCash) || 0);
+        const usStock = Math.max(0, Number(state.usStock) || 0);
+        const usCash = Math.max(0, Number(state.usCash) || 0);
         const twTotalTwd = Math.max(0, Number(state.twStock) || 0) + Math.max(0, Number(state.twCash) || 0);
         const ibitValUsd = Math.max(0, Number(state.ibitValUsd) || 0);
-        const grandTotalUsd = usTotalUsd + twTotalTwd / fx + ibitValUsd;
+        const grandTotalUsd = usStock + usCash + ibitValUsd + twTotalTwd / fx;
 
         const tgtW = Number(sat.target_weight) || 0.05;
         const capW = Number(sat.trim_cap) || 0.08;
@@ -1561,6 +1574,10 @@
             ? `<span class="badge warning">⚠️ 盤中預告：若週五維持將翻${sat.raw_signal_on ? "多" : "空"}</span>`
             : `<span class="badge neutral">鎖定週五 ${escapeHtml(sat.latest_friday_date || "--")}</span>`;
 
+        const ibitShared = Boolean(state.ibitShareUsPool);
+        const modePill = ibitShared
+            ? "已併入美股期貨池共用 · PM 按 50% MM 計"
+            : "IBIT 現貨獨立計算 · 不計入核心保證金";
         body.innerHTML = `
             <div class="ibit-grid">
                 <div class="panel engine-card">
@@ -1597,7 +1614,7 @@
                     <div class="card-head">
                         <div>
                             <h3>IBIT 部位試算 &amp; 永不補血監測</h3>
-                            <span class="ticker-pill font-mono">IBIT 現貨獨立計算 · 不計入核心保證金</span>
+                            <span class="ticker-pill font-mono">${modePill}</span>
                         </div>
                         <span class="badge purple">上限 8% 單向收割</span>
                     </div>
@@ -1605,6 +1622,10 @@
                         <label for="in-ibit-val">目前持有 IBIT 市值 (USD)</label>
                         <input type="number" id="in-ibit-val" class="font-mono" value="${Number(state.ibitValUsd) || 0}" min="0" step="any" placeholder="0">
                     </div>
+                    <label style="display:flex;align-items:center;gap:8px;margin:-4px 0 10px;font-size:0.78rem;color:var(--text-dim);cursor:pointer;">
+                        <input type="checkbox" id="chk-ibit-share-us"${ibitShared ? " checked" : ""} style="width:15px;height:15px;accent-color:var(--accent,#3b82f6);cursor:pointer;">
+                        <span><b>IBIT 併入美股期貨池共用</b>（自動計入美股總額與 IBKR PM，現金欄請勿重複填入 IBIT）</span>
+                    </label>
                     <div id="ibit-budget-kpi" class="mini-stats font-mono"></div>
                     <div id="ibit-action-box" class="ibit-action-box font-mono neutral"></div>
                     <div class="callout-note">鐵律：IBIT 跌破 5% <b>絕不從主盤補錢</b>（一生最差損失封頂初始 5%）；唯有突破 8% 時單向收割超額利潤回美／台主盤。</div>
@@ -1622,6 +1643,15 @@
             };
             inp.addEventListener("input", onIbitEdit);
             inp.addEventListener("change", onIbitEdit);
+        }
+        const chkShare = document.getElementById("chk-ibit-share-us");
+        if (chkShare) {
+            chkShare.addEventListener("change", () => {
+                state.ibitShareUsPool = Boolean(chkShare.checked);
+                saveState(state);
+                renderIbitSatellite(sat);
+                renderCalculatorOutputs();
+            });
         }
         updateIbitSatelliteCalc(sat);
     }
