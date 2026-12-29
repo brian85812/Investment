@@ -90,6 +90,16 @@
                                 <span><b>IBIT 併入美股池共用</b>（PM 50% MM，現金欄勿重複填）</span>
                             </label>
                         </div>
+                        <div class="field-row" style="margin-top:8px;align-items:end;">
+                            <div class="field">
+                                <label for="in-ust-maturity">US-T 美債最近到期日 <span class="tag-60">1% Haircut</span></label>
+                                <input type="date" id="in-ust-maturity" class="font-mono">
+                            </div>
+                            <div style="display:flex;flex-direction:column;gap:4px;padding-bottom:4px;">
+                                <span id="ust-maturity-badge" class="badge neutral font-mono" style="align-self:flex-start;">未設定</span>
+                                <span style="font-size:0.72rem;color:var(--text-dim);">到期前 7 天頂部自動提醒續滾 1～3M US-T</span>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="input-card">
@@ -231,11 +241,11 @@
                 <div id="health-body" class="health-body"></div>
             </details>
 
-            <!-- 區塊五：五大期貨轉倉日曆雷達 -->
+            <!-- 區塊五：五大期貨與 US-T 到期轉倉日曆雷達 -->
             <details id="drawer-rollover" class="panel section-drawer">
                 <summary class="drawer-summary">
                     <div class="drawer-summary-left">
-                        <span class="drawer-title">📆 五大期貨轉倉日曆雷達（TMF / MNQ / 1OZ / MCL / 10Y）</span>
+                        <span class="drawer-title">📆 五大期貨 ＆ US-T 美債到期轉倉雷達（TMF / MNQ / 1OZ / MCL / 10Y / US-T）</span>
                         <span id="pill-rollover" class="badge neutral font-mono">--</span>
                     </div>
                     <span class="drawer-chevron font-mono">展開明細 ▾</span>
@@ -277,6 +287,6 @@
         </div>
     </div>
 
-    <script src="/static/script.js?v=27"></script>
+    <script src="/static/script.js?v=28"></script>
 </body>
 </html>

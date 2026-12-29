@@ -28,6 +28,7 @@
         fx: 32.5,
         ibitValUsd: 0,
         ibitShareUsPool: true,
+        ustMaturity: "",
         posMnq: 0,
         posTmf: 0,
         pos1oz: 0,
@@ -192,6 +193,74 @@
         }
     }
 
+    function computeUstMaturityStatus(dateStr) {
+        const raw = String(dateStr || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+        const [yy, mm, dd] = raw.split("-").map(Number);
+        const target = new Date(yy, mm - 1, dd);
+        if (Number.isNaN(target.getTime()) || target.getFullYear() !== yy || target.getMonth() !== mm - 1 || target.getDate() !== dd) {
+            return null;
+        }
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const daysLeft = Math.round((target.getTime() - today.getTime()) / 86400000);
+        if (daysLeft <= 0) {
+            return {
+                dateStr: raw,
+                daysLeft,
+                phase: "deadline",
+                statusClass: "bear",
+                badge: daysLeft === 0 ? "🚨 今日到期" : `🚨 已逾期 ${Math.abs(daysLeft)} 天`,
+                pillCls: "danger",
+                pillText: daysLeft === 0 ? "US-T 今日到期" : "US-T 已到期",
+            };
+        }
+        if (daysLeft <= 7) {
+            return {
+                dateStr: raw,
+                daysLeft,
+                phase: "go",
+                statusClass: "warning",
+                badge: `🎯 餘 ${daysLeft} 天到期`,
+                pillCls: "warn",
+                pillText: `US-T 餘 ${daysLeft}天`,
+            };
+        }
+        if (daysLeft <= 14) {
+            return {
+                dateStr: raw,
+                daysLeft,
+                phase: "watch",
+                statusClass: "neutral",
+                badge: `📅 餘 ${daysLeft} 天`,
+                pillCls: "ok",
+                pillText: `US-T 餘 ${daysLeft}天`,
+            };
+        }
+        return {
+            dateStr: raw,
+            daysLeft,
+            phase: "hold",
+            statusClass: "bull",
+            badge: `🟢 餘 ${daysLeft} 天`,
+            pillCls: "ok",
+            pillText: `US-T 餘 ${daysLeft}天`,
+        };
+    }
+
+    function updateUstMaturityBadge() {
+        const el = document.getElementById("ust-maturity-badge");
+        if (!el) return;
+        const ust = computeUstMaturityStatus(state.ustMaturity);
+        if (!ust) {
+            el.textContent = "未設定";
+            el.className = "badge neutral font-mono";
+            return;
+        }
+        el.textContent = ust.badge;
+        el.className = `badge ${ust.statusClass} font-mono`;
+    }
+
     function syncIbitControlsFromState(skipEl = null) {
         const val = Number(state.ibitValUsd) || 0;
         ["in-ibit-val-top", "in-ibit-val"].forEach((id) => {
@@ -252,6 +321,10 @@
         if (chkSrc) {
             state.ibitShareUsPool = Boolean(chkSrc.checked);
         }
+        const ustEl = document.getElementById("in-ust-maturity");
+        if (ustEl) {
+            state.ustMaturity = String(ustEl.value || "").trim();
+        }
     }
 
     function formatSyncSnapshotSummary(obj) {
@@ -269,6 +342,7 @@
         ];
         const ibit = Number(o.ibitValUsd) || 0;
         if (ibit > 0) parts.push(`IBIT ${fmtNum(ibit, 0)}`);
+        if (o.ustMaturity) parts.push(`US-T ${o.ustMaturity}`);
         return parts.join(" / ");
     }
 
@@ -360,6 +434,12 @@
         });
         const chkTop = document.getElementById("chk-ibit-share-us-top");
         if (chkTop) chkTop.checked = Boolean(state.ibitShareUsPool);
+        const ustEl = document.getElementById("in-ust-maturity");
+        if (ustEl && (forceRender || document.activeElement !== ustEl)) {
+            ustEl.value = state.ustMaturity || "";
+        }
+        updateUstMaturityBadge();
+        renderRolloverRadar(PAYLOAD.rollovers);
         renderIbitSatellite(PAYLOAD.ibit_satellite);
         const activeEl = document.activeElement;
         const inScreener = Boolean(activeEl && document.getElementById("screener-body")?.contains(activeEl));
@@ -1082,6 +1162,24 @@
                     if (PAYLOAD?.ibit_satellite) renderIbitSatellite(PAYLOAD.ibit_satellite);
                     renderCalculatorOutputs();
                 });
+            }
+        }
+        const ustInp = document.getElementById("in-ust-maturity");
+        if (ustInp) {
+            if (document.activeElement !== ustInp) {
+                ustInp.value = state.ustMaturity || "";
+            }
+            updateUstMaturityBadge();
+            if (!INPUTS_BOUND) {
+                const onUstEdit = () => {
+                    state.ustMaturity = String(ustInp.value || "").trim();
+                    updateUstMaturityBadge();
+                    saveState(state);
+                    if (PAYLOAD?.rollovers) renderRolloverRadar(PAYLOAD.rollovers);
+                    renderCalculatorOutputs();
+                };
+                ustInp.addEventListener("input", onUstEdit);
+                ustInp.addEventListener("change", onUstEdit);
             }
         }
         INPUTS_BOUND = true;
@@ -3338,6 +3436,26 @@
         if (cta.any_action_latest) {
             urgentItems.push({ cls: "warn", html: `🧭 <b>[週五黃金 CTA3 調倉]</b> 請展開 CTA 明細核對 1OZ / 10Y / MCL 目標口數` });
         }
+        const ust = computeUstMaturityStatus(state.ustMaturity);
+        updateUstMaturityBadge();
+        if (ust) {
+            if (ust.daysLeft <= 0) {
+                urgentItems.push({
+                    cls: "danger",
+                    html: `🏛️ <b>[US-T 美債已到期]</b> ${escapeHtml(ust.dateStr)}（${ust.daysLeft === 0 ? "今日到期" : `已過 ${Math.abs(ust.daysLeft)} 天`}），請確認本金入帳並續買 1～3M Direct US-T，續買後更新上方到期日！`,
+                });
+            } else if (ust.daysLeft <= 7) {
+                urgentItems.push({
+                    cls: "warn",
+                    html: `🏛️ <b>[US-T 即將到期]</b> ${escapeHtml(ust.dateStr)}（餘 <b>${ust.daysLeft}</b> 天），準備續滾下一期 1～3M Direct US-T`,
+                });
+            } else if (ust.daysLeft <= 14) {
+                noteItems.push({
+                    cls: "info",
+                    html: `🏛️ <b>[US-T 到期預告]</b> ${escapeHtml(ust.dateStr)}（餘 ${ust.daysLeft} 天）`,
+                });
+            }
+        }
         if (PAYLOAD.screener?.us?.is_rebalance_window) {
             urgentItems.push({ cls: "warn", html: `🇺🇸 <b>[美股月底換股窗]</b> 餘 ${PAYLOAD.screener.us.days_to_rebalance} 天` });
         }
@@ -3481,12 +3599,16 @@
             else creditPillHtml = `<span class="cockpit-pill ok">信貸 🟢 正常 (${hyPct.toFixed(1)}%)</span>`;
         }
         if (pillsEl) {
-            pillsEl.innerHTML = [
+            const cockpitPills = [
                 `<span class="cockpit-pill ${futCount > 0 ? "warn" : "ok"}">期貨待下單 ${futCount}</span>`,
                 `<span class="cockpit-pill ${svPillCls}">SV25 ${svPct}%</span>`,
                 `<span class="cockpit-pill ${ibOn ? "ok" : ""}">IBIT ${ibOn ? "5%多" : "空手"}</span>`,
                 creditPillHtml,
-            ].join("");
+            ];
+            if (ust) {
+                cockpitPills.push(`<span class="cockpit-pill ${ust.pillCls}">${escapeHtml(ust.pillText)}</span>`);
+            }
+            pillsEl.innerHTML = cockpitPills.join("");
         }
 
         if (urgentList) {
@@ -3543,12 +3665,34 @@
             autoOpen("drawer-ibit", Boolean(sat?.triggered_on_latest_friday || (sat && diag.ibitValUsd > 0 && !sat.active_signal_on)));
             autoOpen("drawer-screener", Boolean(PAYLOAD.screener?.us?.is_rebalance_window || PAYLOAD.screener?.tw?.is_rebalance_window));
             autoOpen("health-drawer", Boolean(PAYLOAD.health_report?.has_red));
-            autoOpen("drawer-rollover", (PAYLOAD.rollovers || []).some((rv) => rv.phase === "deadline"));
+            autoOpen("drawer-rollover", (PAYLOAD.rollovers || []).some((rv) => rv.phase === "deadline") || ust?.phase === "deadline");
         }
     }
 
     function renderRolloverRadar(list) {
         const items = list || [];
+        const ust = computeUstMaturityStatus(state.ustMaturity);
+        const ustCardHtml = ust
+            ? `
+            <div class="roll-card">
+                <div class="roll-top">
+                    <span class="roll-sym font-mono">US-T</span>
+                    <span class="badge ${escapeHtml(ust.statusClass)}">${escapeHtml(ust.badge)}</span>
+                </div>
+                <div class="roll-pair font-mono">Direct US-T</div>
+                <div class="roll-date font-mono">到期日：<b>${escapeHtml(ust.dateStr)}</b></div>
+                <div class="roll-note">到期當天自動兌付現金免手續費；若想提前賣出請避開機構大單 Bid（小額 Odd Lot 可改 Limit 略低 0.01～0.02）。續買 1～3M 後記得更新上方日期。</div>
+            </div>`
+            : `
+            <div class="roll-card">
+                <div class="roll-top">
+                    <span class="roll-sym font-mono">US-T</span>
+                    <span class="badge neutral">未設定到期日</span>
+                </div>
+                <div class="roll-pair font-mono">Direct US-T</div>
+                <div class="roll-date font-mono">到期日：<b>--</b></div>
+                <div class="roll-note">請在區塊一「🇺🇸 美股池」填入最近到期日（跨裝置透過 Gist 同步），系統將於到期前 7 天自動在頂部駕駛艙提醒續滾。</div>
+            </div>`;
         document.getElementById("rollover-grid").innerHTML = items.map((rv) => {
             const mainPair = rv.ibkr_pair || rv.contract_pair;
             const showCme = Boolean(rv.ibkr_pair && rv.ibkr_pair !== rv.contract_pair && rv.market === "US");
@@ -3565,16 +3709,18 @@
                 ${showCheck ? `<div class="roll-check font-mono" style="font-size:0.72rem;color:var(--warning);margin-bottom:4px">僅持有 <b>${escapeHtml(rv.ibkr_front)}</b> 才需轉倉；已持有 <b>${escapeHtml(rv.ibkr_next)}</b> 免動</div>` : ""}
                 <div class="roll-note">${escapeHtml(rv.note)}</div>
             </div>`;
-        }).join("");
+        }).join("") + ustCardHtml;
         const rvPill = document.getElementById("pill-rollover");
         if (rvPill) {
-            const dead = items.filter((x) => x.phase === "deadline");
-            const go = items.filter((x) => x.phase === "go");
+            const dead = items.filter((x) => x.phase === "deadline").map((x) => x.symbol);
+            const go = items.filter((x) => x.phase === "go").map((x) => x.symbol);
+            if (ust?.phase === "deadline") dead.push("US-T");
+            else if (ust?.phase === "go") go.push("US-T");
             if (dead.length > 0) {
-                rvPill.textContent = `🚨 ${dead.map((x) => x.symbol).join("/")}`;
+                rvPill.textContent = `🚨 ${dead.join("/")}`;
                 rvPill.className = "badge bear font-mono";
             } else if (go.length > 0) {
-                rvPill.textContent = `🎯 觀察窗: ${go.map((x) => x.symbol).join("/")}`;
+                rvPill.textContent = `🎯 觀察窗: ${go.join("/")}`;
                 rvPill.className = "badge warning font-mono";
             } else {
                 rvPill.textContent = "🟢 暫無急轉";
