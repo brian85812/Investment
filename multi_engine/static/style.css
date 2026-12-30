@@ -170,6 +170,36 @@ body {
 }
 .equity-mini { font-size: 0.74rem; color: var(--text-muted); margin-top: 8px; line-height: 1.4; }
 
+.ust-ladder-box {
+    margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-subtle);
+}
+.ust-ladder-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; flex-wrap: wrap;
+}
+.ust-ladder-head label { font-size: 0.74rem; color: var(--text-main); font-weight: 600; }
+.ust-ladder-sub { font-size: 0.68rem; color: var(--text-dim); }
+.ust-ladder-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ust-rung {
+    background: var(--bg-input); border: 1px solid var(--border-subtle);
+    border-radius: 7px; padding: 6px 7px;
+}
+.ust-rung-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 4px;
+}
+.ust-rung-head label { font-size: 0.68rem; color: var(--text-muted); margin: 0; white-space: nowrap; }
+.ust-rung-head .badge { font-size: 0.62rem; padding: 1px 5px; white-space: nowrap; }
+.ust-rung input[type="date"] {
+    width: 100%; background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+    color: var(--text-main); padding: 5px 6px; border-radius: 5px; font-size: 0.76rem;
+}
+.ust-rung input[type="date"]:focus { outline: none; border-color: var(--border-focus); }
+.ust-rung-amt { font-size: 0.71rem; color: var(--accent); margin-top: 4px; font-weight: 600; }
+.ust-ladder-plan {
+    margin-top: 7px; padding: 7px 9px; border-radius: 6px;
+    background: var(--bg-input); border: 1px solid var(--border-subtle);
+    font-size: 0.72rem; line-height: 1.45; color: var(--text-muted);
+}
+
 .holdings-bar {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     background: var(--bg-input); border: 1px solid var(--border-subtle);
@@ -483,7 +513,7 @@ body {
     .calc-grid-inputs, .grid-3, .diff-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 600px) {
-    .field-row { grid-template-columns: 1fr; }
+    .field-row, .ust-ladder-grid { grid-template-columns: 1fr; }
     .terminal-shell { padding: 12px 10px; }
 }
 

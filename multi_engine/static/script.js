@@ -29,6 +29,7 @@
         ibitValUsd: 0,
         ibitShareUsPool: true,
         ustMaturity: "",
+        ustLadder: ["", "", ""],
         posMnq: 0,
         posTmf: 0,
         pos1oz: 0,
@@ -170,10 +171,11 @@
     function loadState() {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
-            if (!raw) return { ...DEFAULT_STATE };
-            return { ...DEFAULT_STATE, ...JSON.parse(raw) };
+            if (!raw) return { ...DEFAULT_STATE, ustLadder: ["", "", ""] };
+            const st = { ...DEFAULT_STATE, ...JSON.parse(raw) };
+            return normalizeUstLadder(st);
         } catch {
-            return { ...DEFAULT_STATE };
+            return { ...DEFAULT_STATE, ustLadder: ["", "", ""] };
         }
     }
 
@@ -248,17 +250,116 @@
         };
     }
 
-    function updateUstMaturityBadge() {
-        const el = document.getElementById("ust-maturity-badge");
-        if (!el) return;
-        const ust = computeUstMaturityStatus(state.ustMaturity);
-        if (!ust) {
-            el.textContent = "未設定";
-            el.className = "badge neutral font-mono";
-            return;
+    function normalizeUstLadder(st) {
+        if (!st || typeof st !== "object") return st;
+        const arr = Array.isArray(st.ustLadder)
+            ? [0, 1, 2].map((i) => String(st.ustLadder[i] || "").trim())
+            : ["", "", ""];
+        const hasAny = arr.some((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+        if (!hasAny && /^\d{4}-\d{2}-\d{2}$/.test(String(st.ustMaturity || "").trim())) {
+            arr[0] = String(st.ustMaturity).trim();
         }
-        el.textContent = ust.badge;
-        el.className = `badge ${ust.statusClass} font-mono`;
+        st.ustLadder = arr;
+        const status = computeUstLadderStatus(arr);
+        st.ustMaturity = status.nearest ? status.nearest.dateStr : "";
+        return st;
+    }
+
+    function computeUstLadderPlan(usCash) {
+        const cash = Math.max(0, Number(usCash) || 0);
+        if (cash < 10000) {
+            return { tooSmall: true, oneRungOnly: false, cashBuffer: cash, tbillTotal: 0, rungs: [0, 0, 0], bufPct: cash > 0 ? 100 : 0 };
+        }
+        if (cash < 15000) {
+            const tbillTotal = Math.floor((cash - 5000) / 1000) * 1000;
+            const cashBuffer = cash - tbillTotal;
+            return {
+                tooSmall: false,
+                oneRungOnly: true,
+                cashBuffer,
+                tbillTotal,
+                rungs: [tbillTotal, 0, 0],
+                bufPct: cash > 0 ? (cashBuffer / cash) * 100 : 0,
+            };
+        }
+        const targetBufRatio = cash < 50000 ? 0.25 : (cash <= 75000 ? 0.20 : 0.18);
+        const minBuf = cash >= 50000 ? 10000 : 5000;
+        const maxBuf = Math.max(minBuf, cash - 3000);
+        const rawBuf = Math.min(maxBuf, Math.max(minBuf, Math.round((cash * targetBufRatio) / 1000) * 1000));
+        const tbillTotal = Math.floor(Math.max(0, cash - rawBuf) / 1000) * 1000;
+        const cashBuffer = cash - tbillTotal;
+        const k = Math.floor(tbillTotal / 1000);
+        const base = Math.floor(k / 3);
+        const remK = k % 3;
+        const rungs = [
+            (base + (remK >= 1 ? 1 : 0)) * 1000,
+            (base + (remK >= 2 ? 1 : 0)) * 1000,
+            base * 1000,
+        ];
+        return {
+            tooSmall: false,
+            oneRungOnly: false,
+            cashBuffer,
+            tbillTotal,
+            rungs,
+            bufPct: cash > 0 ? (cashBuffer / cash) * 100 : 0,
+        };
+    }
+
+    function computeUstLadderStatus(ladder) {
+        const arr = Array.isArray(ladder) ? ladder : ["", "", ""];
+        const entries = [0, 1, 2].map((i) => {
+            const st = computeUstMaturityStatus(arr[i] || "");
+            if (!st) return null;
+            return { ...st, idx: i + 1, label: `第${i + 1}筆` };
+        });
+        const active = entries.filter(Boolean).sort((a, b) => a.daysLeft - b.daysLeft);
+        return { entries, active, nearest: active[0] || null };
+    }
+
+    function updateUstLadderUi() {
+        const cash = Math.max(0, Number(state.usCash) || 0);
+        const plan = computeUstLadderPlan(cash);
+        const status = computeUstLadderStatus(state.ustLadder);
+        for (let i = 0; i < 3; i += 1) {
+            const bEl = document.getElementById(`ust-badge-${i + 1}`);
+            const st = status.entries[i];
+            if (bEl) {
+                if (!st) {
+                    bEl.textContent = "未設定";
+                    bEl.className = "badge neutral font-mono";
+                } else {
+                    bEl.textContent = st.daysLeft <= 0 ? (st.daysLeft === 0 ? "今日到期" : `逾期${Math.abs(st.daysLeft)}天`) : `餘 ${st.daysLeft}天`;
+                    bEl.className = `badge ${st.statusClass} font-mono`;
+                }
+            }
+            const aEl = document.getElementById(`ust-amt-${i + 1}`);
+            if (aEl) {
+                const amt = plan.rungs[i] || 0;
+                if (plan.tooSmall) {
+                    aEl.textContent = "建議 先留現金";
+                } else if (amt <= 0) {
+                    aEl.textContent = "暫免拆筆";
+                } else {
+                    aEl.textContent = `建議 US$ ${fmtNum(amt, 0)}`;
+                }
+            }
+        }
+        const planEl = document.getElementById("ust-ladder-plan");
+        if (planEl) {
+            const sat = PAYLOAD?.ibit_satellite;
+            const ibitIdle = Boolean(sat && !sat.active_signal_on && (Number(state.ibitValUsd) || 0) <= 0);
+            const ibitNote = ibitIdle
+                ? "<br>🛰️ IBIT 空手期間：預備 5% 資金可直接併入此梯隊領息（BTC 翻多再等月底到期或賣 1 筆即可）。"
+                : "";
+            if (plan.tooSmall) {
+                planEl.innerHTML = `👑 期貨池低於 <b>US$ 10,000</b>：建議全留純現金緩衝（<b>US$ ${fmtNum(plan.cashBuffer, 0)}</b>），免拆美債省手續費。${ibitNote}`;
+            } else if (plan.oneRungOnly) {
+                planEl.innerHTML = `👑 建議純現金緩衝 <b>US$ ${fmtNum(plan.cashBuffer, 0)} (${plan.bufPct.toFixed(0)}%)</b> ＋ 單筆 1～3M US-T <b>US$ ${fmtNum(plan.tbillTotal, 0)}</b>（&lt;$15k 先買 1 筆省 $5 費）。${ibitNote}`;
+            } else {
+                planEl.innerHTML = `👑 平衡配置（以美股池現金+T-Bills <b>US$ ${fmtNum(cash, 0)}</b> 試算）：純現金緩衝 <b>US$ ${fmtNum(plan.cashBuffer, 0)} (${plan.bufPct.toFixed(0)}%)</b> ＋ US-T 梯隊 <b>US$ ${fmtNum(plan.tbillTotal, 0)}</b>（<b>${plan.rungs.map((x) => `$${Math.round(x / 1000)}k`).join(" / ")}</b>，到期順延 3M）。${ibitNote}`;
+            }
+        }
     }
 
     function syncIbitControlsFromState(skipEl = null) {
@@ -321,10 +422,12 @@
         if (chkSrc) {
             state.ibitShareUsPool = Boolean(chkSrc.checked);
         }
-        const ustEl = document.getElementById("in-ust-maturity");
-        if (ustEl) {
-            state.ustMaturity = String(ustEl.value || "").trim();
-        }
+        const ustArr = [0, 1, 2].map((i) => {
+            const el = document.getElementById(`in-ust-mat-${i + 1}`);
+            return el ? String(el.value || "").trim() : String((state.ustLadder || [])[i] || "").trim();
+        });
+        state.ustLadder = ustArr;
+        normalizeUstLadder(state);
     }
 
     function formatSyncSnapshotSummary(obj) {
@@ -342,7 +445,10 @@
         ];
         const ibit = Number(o.ibitValUsd) || 0;
         if (ibit > 0) parts.push(`IBIT ${fmtNum(ibit, 0)}`);
-        if (o.ustMaturity) parts.push(`US-T ${o.ustMaturity}`);
+        const ustList = Array.isArray(o.ustLadder)
+            ? o.ustLadder.map((d) => String(d || "").trim()).filter(Boolean)
+            : (o.ustMaturity ? [String(o.ustMaturity).trim()] : []);
+        if (ustList.length > 0) parts.push(`US-T ${ustList.join("/")}`);
         return parts.join(" / ");
     }
 
@@ -404,6 +510,7 @@
                 state[k] = remote[k];
             }
         });
+        normalizeUstLadder(state);
         state._updatedAt = Number(remote._updatedAt) || Date.now();
         if (Number.isFinite(Number(remote.fx)) && Number(remote.fx) > 0) {
             try { localStorage.setItem(REFRESH_KEY, "1"); } catch {}
@@ -434,11 +541,13 @@
         });
         const chkTop = document.getElementById("chk-ibit-share-us-top");
         if (chkTop) chkTop.checked = Boolean(state.ibitShareUsPool);
-        const ustEl = document.getElementById("in-ust-maturity");
-        if (ustEl && (forceRender || document.activeElement !== ustEl)) {
-            ustEl.value = state.ustMaturity || "";
-        }
-        updateUstMaturityBadge();
+        [0, 1, 2].forEach((i) => {
+            const el = document.getElementById(`in-ust-mat-${i + 1}`);
+            if (el && (forceRender || document.activeElement !== el)) {
+                el.value = (state.ustLadder || [])[i] || "";
+            }
+        });
+        updateUstLadderUi();
         renderRolloverRadar(PAYLOAD.rollovers);
         renderIbitSatellite(PAYLOAD.ibit_satellite);
         const activeEl = document.activeElement;
@@ -1164,16 +1273,19 @@
                 });
             }
         }
-        const ustInp = document.getElementById("in-ust-maturity");
-        if (ustInp) {
+        normalizeUstLadder(state);
+        [0, 1, 2].forEach((i) => {
+            const ustInp = document.getElementById(`in-ust-mat-${i + 1}`);
+            if (!ustInp) return;
             if (document.activeElement !== ustInp) {
-                ustInp.value = state.ustMaturity || "";
+                ustInp.value = (state.ustLadder || [])[i] || "";
             }
-            updateUstMaturityBadge();
             if (!INPUTS_BOUND) {
                 const onUstEdit = () => {
-                    state.ustMaturity = String(ustInp.value || "").trim();
-                    updateUstMaturityBadge();
+                    if (!Array.isArray(state.ustLadder)) state.ustLadder = ["", "", ""];
+                    state.ustLadder[i] = String(ustInp.value || "").trim();
+                    normalizeUstLadder(state);
+                    updateUstLadderUi();
                     saveState(state);
                     if (PAYLOAD?.rollovers) renderRolloverRadar(PAYLOAD.rollovers);
                     renderCalculatorOutputs();
@@ -1181,15 +1293,23 @@
                 ustInp.addEventListener("input", onUstEdit);
                 ustInp.addEventListener("change", onUstEdit);
             }
-        }
+        });
+        updateUstLadderUi();
         INPUTS_BOUND = true;
     }
+
+    let LAST_UST_CASH_RENDERED = null;
 
     function renderCalculatorOutputs() {
         if (!PAYLOAD) return;
         const fx = Math.max(1, Number(state.fx) || 32.5);
         const usStock = Math.max(0, Number(state.usStock) || 0);
         const usCash = Math.max(0, Number(state.usCash) || 0);
+        updateUstLadderUi();
+        if (LAST_UST_CASH_RENDERED !== usCash && PAYLOAD?.rollovers) {
+            LAST_UST_CASH_RENDERED = usCash;
+            renderRolloverRadar(PAYLOAD.rollovers);
+        }
         const twStock = Math.max(0, Number(state.twStock) || 0);
         const twCash = Math.max(0, Number(state.twCash) || 0);
 
@@ -3436,26 +3556,29 @@
         if (cta.any_action_latest) {
             urgentItems.push({ cls: "warn", html: `🧭 <b>[週五黃金 CTA3 調倉]</b> 請展開 CTA 明細核對 1OZ / 10Y / MCL 目標口數` });
         }
-        const ust = computeUstMaturityStatus(state.ustMaturity);
-        updateUstMaturityBadge();
-        if (ust) {
-            if (ust.daysLeft <= 0) {
+        const ustStatus = computeUstLadderStatus(state.ustLadder);
+        const ustPlan = computeUstLadderPlan(diag.usCash);
+        updateUstLadderUi();
+        ustStatus.active.forEach((r) => {
+            const rollAmt = ustPlan.rungs[r.idx - 1] || 0;
+            const amtHint = rollAmt > 0 ? `（建議續滾約 <b>US$ ${fmtNum(rollAmt, 0)}</b>）` : "";
+            if (r.daysLeft <= 0) {
                 urgentItems.push({
                     cls: "danger",
-                    html: `🏛️ <b>[US-T 美債已到期]</b> ${escapeHtml(ust.dateStr)}（${ust.daysLeft === 0 ? "今日到期" : `已過 ${Math.abs(ust.daysLeft)} 天`}），請確認本金入帳並續買 1～3M Direct US-T，續買後更新上方到期日！`,
+                    html: `🏛️ <b>[US-T ${r.label} 已到期]</b> ${escapeHtml(r.dateStr)}（${r.daysLeft === 0 ? "今日到期" : `已過 ${Math.abs(r.daysLeft)} 天`}），請確認本金入帳並續買 3M Direct US-T${amtHint}，續買後更新日期！`,
                 });
-            } else if (ust.daysLeft <= 7) {
+            } else if (r.daysLeft <= 7) {
                 urgentItems.push({
                     cls: "warn",
-                    html: `🏛️ <b>[US-T 即將到期]</b> ${escapeHtml(ust.dateStr)}（餘 <b>${ust.daysLeft}</b> 天），準備續滾下一期 1～3M Direct US-T`,
+                    html: `🏛️ <b>[US-T ${r.label} 即將到期]</b> ${escapeHtml(r.dateStr)}（餘 <b>${r.daysLeft}</b> 天），準備續滾 3M Direct US-T${amtHint}`,
                 });
-            } else if (ust.daysLeft <= 14) {
+            } else if (r.daysLeft <= 14) {
                 noteItems.push({
                     cls: "info",
-                    html: `🏛️ <b>[US-T 到期預告]</b> ${escapeHtml(ust.dateStr)}（餘 ${ust.daysLeft} 天）`,
+                    html: `🏛️ <b>[US-T ${r.label} 到期預告]</b> ${escapeHtml(r.dateStr)}（餘 ${r.daysLeft} 天）${amtHint}`,
                 });
             }
-        }
+        });
         if (PAYLOAD.screener?.us?.is_rebalance_window) {
             urgentItems.push({ cls: "warn", html: `🇺🇸 <b>[美股月底換股窗]</b> 餘 ${PAYLOAD.screener.us.days_to_rebalance} 天` });
         }
@@ -3605,8 +3728,10 @@
                 `<span class="cockpit-pill ${ibOn ? "ok" : ""}">IBIT ${ibOn ? "5%多" : "空手"}</span>`,
                 creditPillHtml,
             ];
-            if (ust) {
-                cockpitPills.push(`<span class="cockpit-pill ${ust.pillCls}">${escapeHtml(ust.pillText)}</span>`);
+            if (ustStatus.nearest) {
+                const n = ustStatus.nearest;
+                const nTxt = n.daysLeft <= 0 ? (n.daysLeft === 0 ? "今日到期" : "已到期") : `餘 ${n.daysLeft}天`;
+                cockpitPills.push(`<span class="cockpit-pill ${n.pillCls}">US-T${n.idx} ${escapeHtml(nTxt)}</span>`);
             }
             pillsEl.innerHTML = cockpitPills.join("");
         }
@@ -3665,33 +3790,35 @@
             autoOpen("drawer-ibit", Boolean(sat?.triggered_on_latest_friday || (sat && diag.ibitValUsd > 0 && !sat.active_signal_on)));
             autoOpen("drawer-screener", Boolean(PAYLOAD.screener?.us?.is_rebalance_window || PAYLOAD.screener?.tw?.is_rebalance_window));
             autoOpen("health-drawer", Boolean(PAYLOAD.health_report?.has_red));
-            autoOpen("drawer-rollover", (PAYLOAD.rollovers || []).some((rv) => rv.phase === "deadline") || ust?.phase === "deadline");
+            autoOpen("drawer-rollover", (PAYLOAD.rollovers || []).some((rv) => rv.phase === "deadline") || ustStatus.active.some((r) => r.phase === "deadline"));
         }
     }
 
     function renderRolloverRadar(list) {
         const items = list || [];
-        const ust = computeUstMaturityStatus(state.ustMaturity);
-        const ustCardHtml = ust
-            ? `
+        const ustStatus = computeUstLadderStatus(state.ustLadder);
+        const ustPlan = computeUstLadderPlan(state.usCash);
+        const worstUst = ustStatus.nearest;
+        const rungLines = [0, 1, 2].map((i) => {
+            const st = ustStatus.entries[i];
+            const amt = ustPlan.rungs[i] || 0;
+            const amtStr = amt > 0 ? `$${Math.round(amt / 1000)}k` : "暫免";
+            const dStr = st
+                ? `${escapeHtml(st.dateStr)} (${st.daysLeft <= 0 ? (st.daysLeft === 0 ? "今日" : `逾期${Math.abs(st.daysLeft)}天`) : `餘${st.daysLeft}天`})`
+                : "未設定";
+            return `<div>第${i + 1}筆 ${amtStr}：<b>${dStr}</b></div>`;
+        }).join("");
+        const ustHasDead = ustStatus.active.some((r) => r.phase === "deadline");
+        const ustHasGo = ustStatus.active.some((r) => r.phase === "go");
+        const ustCardHtml = `
             <div class="roll-card">
                 <div class="roll-top">
                     <span class="roll-sym font-mono">US-T</span>
-                    <span class="badge ${escapeHtml(ust.statusClass)}">${escapeHtml(ust.badge)}</span>
+                    <span class="badge ${worstUst ? escapeHtml(worstUst.statusClass) : "neutral"}">${worstUst ? escapeHtml(worstUst.badge) : "未設定梯隊"}</span>
                 </div>
-                <div class="roll-pair font-mono">Direct US-T</div>
-                <div class="roll-date font-mono">到期日：<b>${escapeHtml(ust.dateStr)}</b></div>
-                <div class="roll-note">到期當天自動兌付現金免手續費；若想提前賣出請避開機構大單 Bid（小額 Odd Lot 可改 Limit 略低 0.01～0.02）。續買 1～3M 後記得更新上方日期。</div>
-            </div>`
-            : `
-            <div class="roll-card">
-                <div class="roll-top">
-                    <span class="roll-sym font-mono">US-T</span>
-                    <span class="badge neutral">未設定到期日</span>
-                </div>
-                <div class="roll-pair font-mono">Direct US-T</div>
-                <div class="roll-date font-mono">到期日：<b>--</b></div>
-                <div class="roll-note">請在區塊一「🇺🇸 美股池」填入最近到期日（跨裝置透過 Gist 同步），系統將於到期前 7 天自動在頂部駕駛艙提醒續滾。</div>
+                <div class="roll-pair font-mono">3-Rung Monthly Ladder</div>
+                <div class="roll-date font-mono" style="line-height:1.5">${rungLines}</div>
+                <div class="roll-note">建議現金緩衝 <b>US$ ${fmtNum(ustPlan.cashBuffer, 0)}</b>（${ustPlan.bufPct.toFixed(0)}%）＋ US-T <b>US$ ${fmtNum(ustPlan.tbillTotal, 0)}</b>。到期自動兌付免手續費；提前賣小額 Odd Lot 請改 Limit 略低 0.01～0.02。</div>
             </div>`;
         document.getElementById("rollover-grid").innerHTML = items.map((rv) => {
             const mainPair = rv.ibkr_pair || rv.contract_pair;
@@ -3714,8 +3841,8 @@
         if (rvPill) {
             const dead = items.filter((x) => x.phase === "deadline").map((x) => x.symbol);
             const go = items.filter((x) => x.phase === "go").map((x) => x.symbol);
-            if (ust?.phase === "deadline") dead.push("US-T");
-            else if (ust?.phase === "go") go.push("US-T");
+            if (ustHasDead) dead.push("US-T");
+            else if (ustHasGo) go.push("US-T");
             if (dead.length > 0) {
                 rvPill.textContent = `🚨 ${dead.join("/")}`;
                 rvPill.className = "badge bear font-mono";

@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=9">
+    <link rel="stylesheet" href="/static/style.css?v=10">
 </head>
 <body>
     <div class="terminal-shell">
@@ -90,15 +90,38 @@
                                 <span><b>IBIT 併入美股池共用</b>（PM 50% MM，現金欄勿重複填）</span>
                             </label>
                         </div>
-                        <div class="field-row" style="margin-top:8px;align-items:end;">
-                            <div class="field">
-                                <label for="in-ust-maturity">US-T 美債最近到期日 <span class="tag-60">1% Haircut</span></label>
-                                <input type="date" id="in-ust-maturity" class="font-mono">
+                        <div class="ust-ladder-box">
+                            <div class="ust-ladder-head">
+                                <label>🏛️ US-T 三筆月梯隊（間隔約 1 個月） <span class="tag-60">1% Haircut</span></label>
+                                <span class="ust-ladder-sub">👑 平衡推薦自動拆額</span>
                             </div>
-                            <div style="display:flex;flex-direction:column;gap:4px;padding-bottom:4px;">
-                                <span id="ust-maturity-badge" class="badge neutral font-mono" style="align-self:flex-start;">未設定</span>
-                                <span style="font-size:0.72rem;color:var(--text-dim);">到期前 7 天頂部自動提醒續滾 1～3M US-T</span>
+                            <div class="ust-ladder-grid">
+                                <div class="ust-rung">
+                                    <div class="ust-rung-head">
+                                        <label for="in-ust-mat-1">第 1 筆 (1M)</label>
+                                        <span id="ust-badge-1" class="badge neutral font-mono">未設定</span>
+                                    </div>
+                                    <input type="date" id="in-ust-mat-1" class="font-mono">
+                                    <div id="ust-amt-1" class="ust-rung-amt font-mono">建議 --</div>
+                                </div>
+                                <div class="ust-rung">
+                                    <div class="ust-rung-head">
+                                        <label for="in-ust-mat-2">第 2 筆 (2M)</label>
+                                        <span id="ust-badge-2" class="badge neutral font-mono">未設定</span>
+                                    </div>
+                                    <input type="date" id="in-ust-mat-2" class="font-mono">
+                                    <div id="ust-amt-2" class="ust-rung-amt font-mono">建議 --</div>
+                                </div>
+                                <div class="ust-rung">
+                                    <div class="ust-rung-head">
+                                        <label for="in-ust-mat-3">第 3 筆 (3M)</label>
+                                        <span id="ust-badge-3" class="badge neutral font-mono">未設定</span>
+                                    </div>
+                                    <input type="date" id="in-ust-mat-3" class="font-mono">
+                                    <div id="ust-amt-3" class="ust-rung-amt font-mono">建議 --</div>
+                                </div>
                             </div>
+                            <div id="ust-ladder-plan" class="ust-ladder-plan font-mono">--</div>
                         </div>
                     </div>
 
@@ -287,6 +310,6 @@
         </div>
     </div>
 
-    <script src="/static/script.js?v=28"></script>
+    <script src="/static/script.js?v=29"></script>
 </body>
 </html>
